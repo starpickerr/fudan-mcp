@@ -53,7 +53,7 @@ export default class Elearning extends Service {
   }
 
   async [Service.init]() {
-    this.ctx.authorization.registerFlow({
+    if (schoolMode()==='daily') this.ctx.authorization.registerFlow({
       key: accountKey, label: '复旦 eLearning', methods: [{ id: 'password', label: '学工号和密码' }],
       async run(session) {
         const username = await session.prompt({ kind: 'text', message: '学工号' })
@@ -133,6 +133,7 @@ export default class Elearning extends Service {
   }
 
   async state({ includeUsername = false } = {}) {
+    if(schoolMode()!=='daily') return {installed:true,configured:false,connected:false,writable:false}
     const info = await this.ctx.credentials.describeRecord(accountKey)
     // Older independently installed clients strictly accept only the four status fields.
     const record = includeUsername && await this.ctx.credentials.readRecord(accountKey)
@@ -215,6 +216,7 @@ export default class Elearning extends Service {
   }
 
   async save(input) {
+    if(schoolMode()!=='daily') throw Error('请在正式版管理凭证。')
     const account = accountSchema.safeParse(input)
     if (!account.success) throw new Error('请填写有效的学工号和密码。')
     try {
@@ -227,6 +229,7 @@ export default class Elearning extends Service {
   }
 
   async remove() {
+    if(schoolMode()!=='daily') throw Error('请在正式版管理凭证。')
     this.ctx.authorization.cancel(accountKey)
     await this.ctx.credentials.deleteRecord(accountKey)
     await this.pending
