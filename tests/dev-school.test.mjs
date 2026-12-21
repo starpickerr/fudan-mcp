@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync,rmSync,writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-test('Dev accepts only local assignment simulation, including when reads are enabled', async t=>{
+test('Dev accepts only local assignment simulation, even with old read settings', async t=>{
   process.env.ALCOR_DEV="1"
   const home=process.env.DSH_HOME=mkdtempSync(join(tmpdir(),'dsh-dev-'))
   t.after(()=>rmSync(home,{recursive:true,force:true}))
@@ -12,7 +12,7 @@ test('Dev accepts only local assignment simulation, including when reads are ena
   assert.ok(denied('list_courses'))
   for (const school of ['read','scope','mock']) {
     writeFileSync(join(home,'alcor-dev.json'),JSON.stringify({school,sending:true}))
-    assert.equal(!denied('get_assignment'),school==='read')
+    assert.ok(denied('get_assignment'))
     assert.ok(denied('submit_assignment'))
     assert.ok(denied('unknown'))
     assert.equal(simulateSubmission(0).simulated,true)

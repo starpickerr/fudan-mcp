@@ -1,20 +1,9 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 const home = process.env.DSH_HOME ?? ''
 const dev = process.env.ALCOR_DEV !== undefined || /(^|[/\\])DSH-Dev([/\\]|$)/i.test(home)
-export function schoolMode() {
-  if (!dev) return 'daily'
-  try {
-    if (JSON.parse(readFileSync(join(home,'alcor-dev.json'),'utf8')).school === 'read') return 'read'
-  } catch { /* Default to offline. */ }
-  return 'mock'
-}
+// A Dev host never starts a credentialed MCP process, even with legacy settings.
+export function schoolMode() { return dev?'mock':'daily' }
 export function schoolDenied(name) {
-  if (!name.startsWith('mcp__elearning__')) return
-  const mode = schoolMode()
-  if (mode === 'daily') return
-  if (mode === 'read' && ['list_courses','fetch','list_files','get_assignment','download_file'].includes(name.slice('mcp__elearning__'.length))) return
-  return 'Dev 不会提交真实作业或访问未启用的学校服务。'
+  if (dev && name.startsWith('mcp__elearning__')) return '请在正式版授权后使用开发环境中的课程入口。'
 }
 
 export const course = {id:'1001',name:'DEV · 软件工程'}

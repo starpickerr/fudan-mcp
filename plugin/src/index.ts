@@ -32,6 +32,7 @@ export async function apply(ctx, config) {
   await initializeProfile(ctx)
   const profile = ctx.get('profileContext')?.dir ?? dshHomePath('profiles', 'default')
   registerBundledSkills(ctx, 'alcor-elearning', new URL('../skills/', import.meta.url))
+  if (schoolMode()!=='daily') ctx.on('webserver/index-inject',rows=>rows.push({kind:'global',name:'__ALCOR_SCHOOL_DEV__',value:true}))
   guardSource(ctx,config,'mcp__elearning__')
   if (schoolMode() !== 'daily' && ctx.get('alcorElearning')) throw Error('Dev 不复用外部 eLearning 连接。')
   if (ctx.get('alcorElearning')) ctx.logger.warn('沿用已有的 eLearning 连接；如需使用随包服务，请停用旧配置后重启。')
