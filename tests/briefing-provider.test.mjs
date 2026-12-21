@@ -32,3 +32,12 @@ test('revocation during page read cannot yield any items', async()=>{
   }}}}
   await assert.rejects(briefingProvider(active).fetch(args,signal),/连接已变化/)
 })
+test('a correction shows both visible grades including zero',async()=>{
+  const payload={course_id:'2',resource_type:'grade',submission_status:'graded',score:85,points_possible:100,
+    previous_grade:{score:0,points_possible:100}}
+  const provider=briefingProvider({...service,ctx:{tools:{execute:async()=>({
+    results:[{result:{value:{next_offset:null,source_items:[{source_id:'2:grade:1',payload}]}}}]
+  })}}})
+  const page=await provider.fetch(args,signal)
+  assert.equal(page.items[0].payload.briefing_decision.summary,'改分：0 / 100 → 85 / 100')
+})

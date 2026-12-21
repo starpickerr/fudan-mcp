@@ -22,7 +22,10 @@ function decision(payload, until) {
   if (kind==='grade') {
     if (payload.submission_status!=='graded') return skip('单项成绩尚未公布')
     if (payload.score==null && !payload.grade) return
-    summary = payload.score==null ? '已公布评分：'+payload.grade : '已公布成绩：'+payload.score+(payload.points_possible==null?'':' / '+payload.points_possible)
+    const label = row => row.score==null ? row.grade : row.score+(row.points_possible==null?'':' / '+row.points_possible)
+    const before = payload.previous_grade
+    summary = before ? '改分：'+label(before)+' → '+label(payload)
+      : (payload.score==null?'已公布评分：':'已公布成绩：')+label(payload)
     content = [summary,content].filter(Boolean).join('\n\n')
   }
   if (content) return {selected:true,reason:'符合课程收录偏好',section:action?'action':'fyi',score:action?80:50,
