@@ -68,7 +68,7 @@ def test_domain_fetch_source_proposes_state_and_set_cursors_commits(tmp_path):
     result = service.fetch_source(**window)
     assert result["errors"] == [] and result["source"] == "elearning"
     assert {i["payload"]["resource_type"] for i in result["items"]} == {
-        "announcement", "assignment", "quiz", "grade", "course_grade", "file"}
+        "announcement", "assignment", "quiz", "file"}
     assert PASSWORD not in json.dumps(result)
     assert service.get_cursors() == {}  # proposed only
     service.set_cursors(result["cursors"])
@@ -172,7 +172,7 @@ def test_briefing_preserves_source_text_and_observes_later_grades(tmp_path):
     body = rows["announcement"]["payload"]["body"]
     assert body.index("开头") < body.index("![图示]") < body.index("结尾") < body.index("末段要求")
     assert "要求.pdf" in body and "末段要求" not in rows["announcement"]["snippet"]
-    assert rows["grade"]["payload"]["score"] is None and "63 /" not in rows["grade"]["payload"]["body"]
+    assert "grade" not in rows  # baseline, including pending review
     cursor = first["cursors"]
     for day, score in [(9, 0), (10, 85), (11, 85)]:
         assignment["submission"] = {"workflow_state": "graded", "score": score}
@@ -180,3 +180,61 @@ def test_briefing_preserves_source_text_and_observes_later_grades(tmp_path):
         grades = [row["payload"]["score"] for row in page["source_items"] if row["payload"]["resource_type"] == "grade"]
         assert grades == ([score] if day < 11 else [])
         cursor = page["cursors"]
+
+
+def test_grade_baseline_scope_and_retry(tmp_path):
+    service, canvas = _service(tmp_path)
+    service.save_settings(_settings())
+    canvas.list = Mock(wraps=canvas.list)
+    window = dict(since="2026-09-08T12:00:00Z", until="2026-09-09T00:00:00Z")
+    service.fetch(**window, cursors={}, resource_types=["announcement"])
+    assert {call.args[0].split("/")[-1] for call in canvas.list.call_args_list} == {"courses", "discussion_topics"}
+    canvas.list.reset_mock()
+
+    def fetch(cursor):
+        return service.fetch(**window, cursors=cursor, resource_types=["grade"])
+
+    first = fetch({})
+    assert first["source_items"] == []
+    assert {call.args[0].split("/")[-1] for call in canvas.list.call_args_list} == {"courses", "assignments"}
+    item = canvas.rows["assignments"][0]
+    item["description"] = "修改说明"
+    assert not fetch(first["cursors"])["source_items"]
+    item["submission"]["score"] = 85
+    changed = fetch(first["cursors"])
+    assert changed["source_items"][0]["payload"]["previous_grade"]["score"] == 0
+    assert fetch(first["cursors"]) == changed
+    assert not fetch(changed["cursors"])["source_items"]
+    item["points_possible"] = 120
+    assert fetch(changed["cursors"])["source_items"][0]["payload"]["previous_grade"]["points_possible"] == 100
+
+
+def test_gradebook_only_uses_visible_rows_and_effective_denominators():
+    from elearning_mcp.gradebook import parse_page, student_grades
+    def cell(key, score, points=""):
+        return dict(id="submission_" + key, graded=True, score=score, cell=score, title="项目", points=points)
+    book = parse_page(dict(graded=True, rows=[cell("4", "讲师未发布此评分 / 100"), cell("5", "0 / 100"),
+                    cell("6", "单击以测试不同分数 完成"), cell("group-9", "85%", "680 / 800"),
+                    cell("final-grade", "92.5%", "1,480 / 1,600")]))
+    rows = list(student_grades([{"id": 4, "submission": {"score": 99}}], book))
+    assert rows[0]["submission"]["score"] is None and rows[1]["submission"]["score"] == 0
+    assert rows[2]["submission"]["grade"] == "完成"
+    assert book["groups"]["9"]["points_possible"] == 800
+    assert book["total"]["score"] == 1480
+    assert parse_page(dict(graded=False, rows=[cell("final-grade", "80%")]))["total"]["score"] is None
+
+
+def test_gradebook_loads_all_pages_and_rejects_mismatched_scope():
+    from elearning_mcp.gradebook import read_page
+    from elearning_mcp.errors import SyncError
+    page = Mock()
+    page.url = BASE + "/courses/42/grades"
+    def data(i, scope=True):
+        return {"graded": scope, "next": page.url+"?page=2" if i==1 else None,
+                "rows": [dict(id="submission_"+str(i), title="项目", score="0", cell="0 / 100", graded=True),
+                         dict(id="submission_final-grade", title="总分", points="", score="50%")]}
+    page.evaluate.side_effect = [data(1), data(2)]
+    assert set(read_page(page, BASE, 42, lambda: None)["items"]) == {"1", "2"}
+    page.evaluate.side_effect = [data(1), data(2, False)]
+    with pytest.raises(SyncError, match="范围"):
+        read_page(page, BASE, 42, lambda: None)

@@ -181,7 +181,7 @@ class ElearningService:
         source = ElearningSource({**cfg, "courses": selected}, self.store, client_factory=client_factory,
                                  cancel_event=self.cancel_event, briefing_only=cursors is not None,
                                  include_existing_actionable=cursors is None)
-        fetched = source.fetch({**(cursors or {}), "since": window["start"], "until": window["end"]})
+        fetched = source.fetch({**(cursors or {}), "since": window["start"], "until": window["end"]}, resource_types)
         rows = sorted((item for item in fetched.items if start < parse_date(item.occurred_at) <= end
                        and (resource_types is None or item.payload.get('resource_type') in resource_types)),
                       key=lambda item: (item.occurred_at, item.source_id))
