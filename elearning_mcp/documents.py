@@ -121,6 +121,21 @@ def course_grade(canvas, course, enrollment):
               ("最终等级", value_text(grades.get("final_grade"), "未公布")),
               ("说明", "成绩直接采用网站结果；最终成绩的计算可能包含尚未完成的任务，以教师公布为准。")]
     page = "{}/courses/{}/grades".format(canvas.base, course["id"])
+    if book := enrollment.get("gradebook"):
+        fields = [("计分范围", "只考虑已评分作业" if book["graded_only"] else "全部作业"),
+                  ("来源", book["source"])]
+        if book["weighted"] is not None:
+            fields.append(("分组加权", "启用" if book["weighted"] else "未启用"))
+        for row in [*book["groups"].values(), book["total"]]:
+            parts = []
+            if row["score"] is not None:
+                parts.append(f"{row['score']} / {row['points_possible']}")
+            if row["percent"] is not None:
+                parts.append(f"{row['percent']}%")
+            current = " · ".join(parts) or "不适用"
+            fields.append((row["name"], current))
+        return Resource(course, "enrollment-" + str(enrollment["id"]), "课程成绩汇总", "课程当前成绩 " + current,
+                        document("课程成绩汇总", course, fields, page=page), page)
     title = "课程成绩汇总"
     return Resource(course, "enrollment-" + str(enrollment["id"]), title, "当前 {} · 最终 {}".format(current, final),
                     document(title, course, fields, page=page), page)

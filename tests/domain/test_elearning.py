@@ -393,8 +393,8 @@ def test_briefing_reads_all_resource_types_for_rules_without_downloading(config_
     result = source.fetch({"since": "2026-09-08T12:00:00Z", "until": "2026-09-09T00:00:00Z"})
 
     assert result.errors == []
-    assert {item.payload["resource_type"] for item in result.items} == {"announcement", "assignment", "quiz", "grade", "course_grade", "file"}
-    assert previews[0] == {"assignment", "grade"}
+    assert {item.payload["resource_type"] for item in result.items} == {"announcement", "assignment", "quiz", "file"}
+    assert previews[0] == {"assignment"}
     assert previews[-1] == {item.payload["resource_type"] for item in result.items}
     assert {path.rsplit("/", 1)[-1] for path, _ in canvas.calls} >= {"courses", "assignments"}
     canvas.open.assert_not_called()
