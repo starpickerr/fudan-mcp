@@ -125,7 +125,7 @@ class SyncTests(unittest.TestCase):
         next((self.root / "output").rglob("Lecture 1.pdf")).write_bytes(b"corrupt")
         self.sync()
         self.assertEqual(FakeCanvas.downloads, 2)
-        records = json.loads((self.root / "output/同步记录.json").read_text())["files"]["42"]["10"]
+        records = json.loads((self.root / "output/同步记录.json").read_text(encoding="utf-8"))["files"]["42"]["10"]
         self.assertEqual(Path(records["path"]).read_bytes(), FakeCanvas.body)
 
     def test_dry_run_writes_nothing(self):
@@ -139,13 +139,13 @@ class SyncTests(unittest.TestCase):
         self.assertIn("2099-10-02 00:00", report)
         self.assertIn("完成第一章习题", report)
         self.assertIn("待完成", report)
-        detail = next((self.root / "output").rglob("作业一__20.md")).read_text()
+        detail = next((self.root / "output").rglob("作业一__20.md")).read_text(encoding="utf-8")
         self.assertIn("https://elearning.fudan.edu.cn/courses/42/files/123", detail)
 
     def test_partial_api_failure_is_visible(self):
         FakeCanvas.assignment_error = True
         self.assertTrue(self.sync())
-        self.assertIn("作业汇总不完整", (self.root / "output/作业清单.md").read_text())
+        self.assertIn("作业汇总不完整", (self.root / "output/作业清单.md").read_text(encoding="utf-8"))
 
     def test_filters_types_patterns_and_ids(self):
         cfg = dict(self.config, include_patterns=["*Lecture*"], ignore_file_ids=[12])

@@ -37,6 +37,8 @@ class DshCredentialTest(unittest.TestCase):
                 self.assertEqual(source.call_args.args[0]['courses'], ['42'])
             for call in (lambda: service.fetch(course_ids=['43']),
                          lambda: service.list_files(course_ids=['43']),
+                         lambda: service.read_file('43', '10'),
+                         lambda: service.fetch(view='grades', course_ids=['43']),
                          lambda: service.download_file('43', '10', 'ignored'),
                          lambda: service.get_assignment('43', '20'),
                          lambda: service.submit_assignment('43', '20', [], 0)):
@@ -167,7 +169,7 @@ with patch.object(DshCredentialStore, 'from_raw', side_effect=expired_store), \\
                 async with ClientSession(read, write) as session:
                     await asyncio.wait_for(session.initialize(), timeout=10)
                     inventory = await session.list_tools()
-                    self.assertEqual({tool.name for tool in inventory.tools}, {'list_courses', 'fetch', 'list_files', 'download_file', 'get_assignment', 'submit_assignment'})
+                    self.assertEqual({tool.name for tool in inventory.tools}, {'list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment'})
                     for tool in inventory.tools:
                         self.assertEqual(tool.annotations.readOnlyHint, tool.name not in {'download_file', 'submit_assignment'})
                     self.assertFalse(next(tool for tool in inventory.tools if tool.name == 'download_file').annotations.destructiveHint)

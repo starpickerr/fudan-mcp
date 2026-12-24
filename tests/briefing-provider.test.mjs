@@ -41,3 +41,37 @@ test('a correction shows both visible grades including zero',async()=>{
   const page=await provider.fetch(args,signal)
   assert.equal(page.items[0].payload.briefing_decision.summary,'改分：0 / 100 → 85 / 100')
 })
+
+test('deadline change is visible, closed items are never actionable',async()=>{
+  const items=['待提交','已关闭','可补交'].map((availability,i)=>({
+    source_id:'2:assignment:'+i,payload:{course_id:'2',resource_type:'assignment',submission_status:'unsubmitted',
+      body:'完整说明',availability,previous_due_at:'2026-11-11T00:00:00Z',
+      due_at:i===2?'2026-11-11T12:00:00Z':'2026-11-15T00:00:00Z'}
+  }))
+  const provider=briefingProvider({...service,ctx:{tools:{execute:async()=>({
+    results:[{result:{value:{next_offset:null,source_items:items}}}]
+  })}}})
+  const page=await provider.fetch({...args,filters:{resource_types:['assignment']}},signal)
+  const decisions=page.items.map(x=>x.payload.briefing_decision)
+  assert.match(decisions[0].summary,/变更.*→/)
+  assert.equal(decisions[1].selected,false)
+  assert.match(decisions[2].summary,/可补交/)
+})
+
+test('agent course list keeps student-visible status and dates without sending every body', async()=>{
+  const {summarizeCoursePage}=await import('../plugin/src/elearning-list.js')
+  const payload={item_type:'quiz',item_id:'3',grading_status:'已评分',score:0,submission_label:'迟交',
+    due_at:'2026-11-14T00:00:00Z',lock_at:'2026-11-15T00:00:00Z',body:'不要传送完整列表正文'}
+  const page={source_items:[{source_id:'2:grade:3',payload}],next_offset:1}
+  const result=await summarizeCoursePage({name:'mcp__elearning__fetch',agent:'test',arguments:{view:'grades'}},
+    {value:{structuredContent:{value:page}}},async()=>({kind:'accept'}))
+  const {value}=JSON.parse(result.content[0].text)
+  const item=value.source_items[0]
+  assert.equal(value.next_offset,1)
+  assert.equal(item.score,0)
+  assert.equal(item.item_type,'quiz')
+  assert.equal(item.grading_status,'已评分')
+  assert.equal(item.submission_label,'迟交')
+  assert.equal(item.lock_at,payload.lock_at)
+  assert(!Object.hasOwn(item,'body'))
+})

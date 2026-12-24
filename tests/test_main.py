@@ -112,17 +112,20 @@ class EntryTests(unittest.TestCase):
         choose.assert_not_called()
 
     def test_logs_record_error_type_without_secret_details(self):
+        def close_log():
+            for handler in main.LOGGER.handlers[:]:
+                handler.close()
+                main.LOGGER.removeHandler(handler)
+
+        self.addCleanup(close_log)
         log_file = self.root / "logs/elearning.log"
         with patch.object(main, "setup_logging", side_effect=lambda: utils.setup_logging(log_file)), \
                 patch.object(main, "execute_command", side_effect=SyncError("sensitive-test-value")), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main.main(["sync"]), 1)
-        text = log_file.read_text()
+        text = log_file.read_text(encoding="utf-8")
         self.assertIn("SyncError", text)
         self.assertNotIn("sensitive-test-value", text)
-        for handler in main.LOGGER.handlers[:]:
-            handler.close()
-            main.LOGGER.removeHandler(handler)
 
 
 if __name__ == "__main__":
