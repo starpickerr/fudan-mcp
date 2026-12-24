@@ -47,6 +47,8 @@ if __name__ == "__main__":
             "mcp.server.lowlevel",
             "--collect-submodules",
             "mcp.shared",
+            "--copy-metadata",
+            "pypdf",
             "--collect-data",
             "elearning_mcp",
             *windows_imports,
@@ -62,3 +64,10 @@ if __name__ == "__main__":
         cwd=root,
         env=build_env,
     )
+
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/swiftc", "-O", str(root / "elearning_mcp/ocr.swift"),
+                        "-o", str(args.dist_dir.resolve() / "elearning-mcp/course-ocr")], check=True)
+    elif os.name == "nt":
+        from elearning_mcp.windows_ocr import compile_helper
+        compile_helper(args.dist_dir.resolve() / "elearning-mcp/course-ocr.exe")

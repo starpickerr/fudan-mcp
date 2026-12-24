@@ -14,10 +14,19 @@ function decision(payload, until) {
   const skip = reason => ({selected:false,reason})
   if (action) {
     if (['submitted','graded','pending_review','completed'].includes(payload.submission_status)) return skip('已完成或已提交')
+    if (['已处理','已关闭','当前受限'].includes(payload.availability)) return skip(payload.availability)
     const due = Date.parse(payload.due_at)
-    if (payload.submission_status!=='unsubmitted' || !Number.isFinite(due) || !content) return
-    if (due<=Date.parse(until)) return skip('有效截止时间已过')
-    summary = '尚未提交，截止北京时间 '+new Date(due).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})
+    const date = value => Number.isFinite(Date.parse(value))
+      ? new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}) : '未设置'
+    if (payload.submission_status!=='unsubmitted' || !content) return
+    if (payload.availability==='可补交') summary = '已过按期截止时间，可补交'
+    else if (Number.isFinite(due) && due<=Date.parse(until)) return skip('有效截止时间已过')
+    else if (!Number.isFinite(due) && !Object.hasOwn(payload,'previous_due_at')) return
+    else summary = (payload.availability==='尚未开放'?'尚未开放':'尚未提交')+'，截止北京时间 '+date(payload.due_at)
+    if (Object.hasOwn(payload,'previous_due_at')) {
+      summary = '截止时间变更（北京时间）'+date(payload.previous_due_at)+' → '+date(payload.due_at)
+        +(payload.availability==='可补交'?'，可补交':'')
+    }
   }
   if (kind==='grade') {
     if (payload.submission_status!=='graded') return skip('单项成绩尚未公布')

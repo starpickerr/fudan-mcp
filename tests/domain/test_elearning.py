@@ -195,7 +195,7 @@ def test_elearning_tool_syncs_selected_files_only_to_configured_folder(config_pa
     result = tool.execute({"action": "sync_files", "file_ids": ["5"]})
     assert result.status == "success", result.result
     assert json.loads(result.result) == {"status": "completed", "total": 1, "processed": 1,
-                                        "next_offset": None, "save_root": str(root), "errors": []}
+                                        "next_offset": None, "save_root": str(root.resolve()), "errors": []}
     assert (root / "课程--42" / "作业--5.pdf").read_bytes() == b"pdf"
     assert not (root / "课程--42" / "讲义--4.pdf").exists()
     assert tool.execute({"action": "sync_files", "course_ids": ["unselected"]}).status == "error"

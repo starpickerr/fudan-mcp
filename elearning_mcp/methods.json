@@ -20,7 +20,11 @@
       "resource_types",
       "offset",
       "limit",
-      "cursors"
+      "cursors",
+      "view",
+      "query",
+      "item_type",
+      "item_id"
     ]
   },
   "fetch_source": {
@@ -38,7 +42,8 @@
       "file_ids",
       "file_extensions",
       "offset",
-      "limit"
+      "limit",
+      "by_module"
     ]
   },
   "save_settings": {
@@ -107,6 +112,14 @@
       "assignment_id",
       "file_paths",
       "expected_attempt"
+    ]
+  },
+  "read_file": {
+    "read_only": true,
+    "params": [
+      "course_id",
+      "file_id",
+      "offset"
     ]
   }
 }

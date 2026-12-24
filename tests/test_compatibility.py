@@ -124,7 +124,7 @@ def test_domain_list_and_sync_files_only_to_configured_folder(tmp_path):
     # Editing the course scope keeps the destination; in-flight configuration is checked separately.
     service.save_file_sync_settings(str(root))
     service.save_settings({"courses": ["43"]})
-    assert service.get_settings()["file_sync_root"] == str(root)
+    assert service.get_settings()["file_sync_root"] == str(root.resolve())
 
 def test_fetch_incremental_state_bounds_bootstrap_and_detects_older_changes(tmp_path):
     service,canvas=_service(tmp_path)

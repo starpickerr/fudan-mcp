@@ -18,8 +18,14 @@ python3 -m venv .venv
 
 在可信的本地 MCP 客户端中使用 `get_settings` 查看公开设置、`save_settings` 配置账号和课程范围；密码等秘密应通过受信任的配置界面输入，不要写入仓库或聊天。普通模式会把密码或 Token 保存在数据目录的本地 JSON 中，文件权限不是加密；请保护该目录及其备份。再使用 `list_courses`、`fetch` 和 `list_files` 查询。`sync_files` 会将所选课程文件下载到已配置且存在的目录，保留已有文件并按记录去重；执行前确认课程和输出目录。客户端应控制哪些调用者可以使用设置及写入工具，MCP 的只读提示本身不是权限控制。
 
-`--dsh-credentials` 是兼容宿主提供凭据的另一种运行模式，开放 `list_courses`、`fetch`、`list_files`、`download_file`、`get_assignment`、`submit_assignment`，不与 `--legacy-dir` 或 `--hosted-connector` 混用。启动时由宿主提供 `ALCOR_ELEARNING_CREDENTIAL`，旧的 `STELLA_ELEARNING_CREDENTIAL` 仅作迁移回退；同时设置时内容必须完全一致，否则启动失败。两项都会在解析前从环境中移除。不要手工把真实密码写进启动命令。宿主插件的分发和兼容性需另行确认。
+`--dsh-credentials` 是兼容宿主提供凭据的另一种运行模式，开放 `list_courses`、`fetch`、`list_files`、`read_file`、`download_file`、`get_assignment`、`submit_assignment`，不与 `--legacy-dir` 或 `--hosted-connector` 混用。启动时由宿主提供 `ALCOR_ELEARNING_CREDENTIAL`，旧的 `STELLA_ELEARNING_CREDENTIAL` 仅作迁移回退；同时设置时内容必须完全一致，否则启动失败。两项都会在解析前从环境中移除。不要手工把真实密码写进启动命令。宿主插件的分发和兼容性需另行确认。
 
 文件下载与提交的参数、大小限制、重交和结果未知时的处理见 [README](README.md#文件下载与作业提交)。DSH 模式仍不开放账号设置、游标写入或批量 sync_files 管理工具。
 
 可使用 `.venv/bin/python -m unittest tests.test_dsh_credentials -v` 运行对应离线测试。真实登录需学校服务、可用浏览器和用户授权；离线测试不证明真实账号可用。原 CLI 仍通过 `python main.py` 使用，见 [README.md](README.md)。
+
+## 整课查询与课件阅读
+
+`fetch(view="grades")` 返回按课程排列的学生可见单项成绩，`fetch(view="todo")` 返回待处理和需核实的项目，含无日期与关闭状态。两者支持 course_ids、query、item_type、item_id、offset、limit。不要与时间窗、资源类型或增量游标混用。简报仍使用原有 fetch 协议，只在保存后确认游标。作业期限变化保留前值，通知只通过同一课程的学校链接关联项目。
+
+`list_files(by_module=true)` 按教学单元顺序列出文件及所有归属，再附未分组文件。`read_file(course_id, file_id, offset=0)` 仅访问已授权课程的文件，原件临时保存并在调用结束后清除。每次最多返回 20,000 字符，按 next_offset 续读并核对 sha256。PDF 文本层、PPTX、DOCX、TXT、Markdown、CSV 上限 32 MiB。PNG、JPEG 上限 8 MiB。macOS 使用 Vision，Windows 使用系统 OCR 和已安装的识别语言。生成简报时每条新增或变更的公告最多识别 4 张同课程内嵌图片，保留原始链接，外站图片不自动读取。

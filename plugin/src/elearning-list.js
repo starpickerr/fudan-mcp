@@ -8,6 +8,10 @@ export async function summarizeCoursePage(exec, result, next) {
     source_id, title, snippet: Array.from(snippet ?? '').slice(0, 120).join(''), occurred_at, url,
     course_id: payload.course_id, course_name: payload.course_name, entity_id: payload.entity_id,
     resource_type: payload.resource_type, due_at: payload.due_at, submission_status: payload.submission_status,
+    item_id: payload.item_id, item_type: payload.item_type, item_name: payload.item_name,
+    submitted_at: payload.submitted_at, submission_label: payload.submission_label, grading_status: payload.grading_status,
+    availability: payload.availability, unlock_at: payload.unlock_at, lock_at: payload.lock_at,
+    missing: payload.missing, late: payload.late, related_entities: payload.related_entities,
     score: payload.score, grade: payload.grade, points_possible: payload.points_possible,
   }))
   return { ...decision, content: [{ type: 'text', text: JSON.stringify({ value: { ...page, source_items } }) }] }

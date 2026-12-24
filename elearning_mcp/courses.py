@@ -83,3 +83,45 @@ def list_recent_files(client, cid, since):
             return files, ["文件元数据读取不完整：{}".format(exc)]
         return list_files(client, cid)
     return files, []
+
+
+def module_files(client, cid, files):
+    """Augment the normal directory with ordered unit membership, without downloading."""
+    catalog = {str(f["id"]): f for f in files}
+    ordered, warnings = {}, []
+    try:
+        for unit in client.list(f"/api/v1/courses/{cid}/modules"):
+            if unit.get("published") is False or unit.get("hidden_for_user"):
+                continue
+            unit_id = str(unit["id"])
+            if not unit_id.isdecimal():
+                raise SyncError("无效单元标识")
+            for item in client.list(f"/api/v1/courses/{cid}/modules/{unit_id}/items"):
+                if item.get("type") != "File" or item.get("published") is False or item.get("hidden_for_user"):
+                    continue
+                key = str(item.get("content_id"))
+                if not key.isdecimal():
+                    continue
+                if key not in catalog:
+                    try:
+                        file, _ = client.get(f"/api/v1/courses/{cid}/files/{key}")
+                        if str(file.get("id")) != key or file.get("hidden_for_user") or file.get("locked_for_user"):
+                            continue
+                        catalog[key] = file
+                    except (LoginRequired, SyncCancelled):
+                        raise
+                    except SyncError:
+                        warnings.append("单元文件未能核实。")
+                        continue
+                entry = ordered.setdefault(key, {**catalog[key], "modules": []})
+                name = unit.get("name") or "未命名单元"
+                if name not in entry["modules"]:
+                    entry["modules"].append(name)
+    except (LoginRequired, SyncCancelled):
+        raise
+    except SyncError as exc:
+        if str(exc) != "网站返回 HTTP 404。":
+            warnings.append("单元目录未能完整读取，保留课程文件列表。")
+    for key, file in catalog.items():
+        ordered.setdefault(key, {**file, "modules": []})
+    return list(ordered.values()), warnings

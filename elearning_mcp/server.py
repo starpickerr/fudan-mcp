@@ -6,6 +6,7 @@ import json
 import inspect
 import logging
 import sqlite3
+import sys
 from pathlib import Path
 import threading
 
@@ -25,8 +26,9 @@ class HostedRequest(Request):
 
 DESCRIPTIONS = {
     "list_courses": "查询 eLearning 可访问课程的 ID 和名称。账号由设置管理，不接收凭证。",
-    "fetch": "读取课程公告、作业、测验、单项成绩、课程总评和文件元数据；resource_types 可限定类型，如只查单项成绩传 ['grade']。since/until 为时间窗口，offset/limit 分页。",
-    "list_files": "查询已选课程文件；可按课程、文件 ID 和扩展名筛选，不下载文件。",
+    "fetch": "整课成绩用 view=grades，跨课待办用 view=todo。可用 course_ids、query（名称）、item_type、item_id 筛选，按 next_offset 翻页。省略 view 时按时间窗和 resource_types 查询公告、作业、测验、单项评分、课程总评或文件动态。",
+    "read_file": "按课程与文件 ID 阅读 PDF、PPTX、DOCX、文本或图片，不保存原件。按 next_offset 续读，核对 sha256。",
+    "list_files": "查询已选课程文件，by_module=true 按教学单元顺序列出；可按课程、文件 ID 和扩展名筛选，不下载文件。",
     "sync_files": "下载已选课程课件到配置目录。保留本地文件；支持 managed/courseware 布局、筛选和重复同步。",
     "download_file": "下载课程文件到 destination 指定的本地绝对路径，不覆盖已有文件。file_id 接受文件 ID 或该课程的 eLearning 文件网页链接；最大 512 MB。",
     "get_assignment": "读取课程作业的要求、截止时间、文件格式、允许提交次数及自己的当前提交状态和 attempt；未提交为 0。",
@@ -37,11 +39,17 @@ DESCRIPTIONS = {
 }
 
 TOOL_TITLES = {'fetch': '获取课程数据', 'list_courses': '查询课程',
-               'list_files': '查询文件', 'sync_files': '同步课件', 'download_file': '下载课程文件',
+               'list_files': '查询文件', 'read_file': '阅读课程文件', 'sync_files': '同步课件', 'download_file': '下载课程文件',
                'get_assignment': '查看作业提交要求', 'submit_assignment': '上传并提交作业'}
 
 
 def parameter_schema(name):
+    if name == "view":
+        return {"type": "string", "enum": ["grades", "todo"], "description": "整课查询，不传 since、until、resource_types、cursors"}
+    if name == "item_type":
+        return {"type": "string", "enum": ["assignment", "quiz"]}
+    if name == "by_module":
+        return {"type": "boolean"}
     if name == 'expected_attempt':
         return {'type': 'integer', 'minimum': 0}
     if name == 'file_paths':
@@ -78,7 +86,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
         data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     methods = json.loads(Path(__file__).with_name("methods.json").read_text())
     if dsh_credentials:
-        methods = {name: methods[name] for name in ('list_courses', 'fetch', 'list_files', 'download_file', 'get_assignment', 'submit_assignment')}
+        methods = {name: methods[name] for name in ('list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment')}
         methods['list_courses']['params'] = ['catalog']
     store = None
     if dsh_credentials:
@@ -180,6 +188,8 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
                 raise
             # Only fixed categories cross the process boundary, never raw browser errors or SSO URLs.
             messages = {
+                'read_failed': '无法解析文件或识别图片，请打开原件查看。',
+                'unsupported_read': '只支持 32 MB 以内的 PDF、PPTX、DOCX、文本或 8 MB 以内的 PNG、JPEG。',
                 'login_required': '学校登录状态无效，请重新登录。',
                 'browser_unavailable': '无法启动登录浏览器，请检查系统的浏览器运行权限后重试。',
                 'browser_missing': '插件缺少内置登录浏览器，请重新安装 eLearning 插件。',
@@ -240,7 +250,11 @@ async def main():
     args = parser.parse_args()
     server = create_server(args.data_dir, args.legacy_dir, args.user_id, hosted_connector=args.hosted_connector, dsh_credentials=args.dsh_credentials)
     with bundled_browser_environment():
-        async with stdio_server() as (read, write):
+        # Reuse the process streams. A second TextIOWrapper closes their buffers
+        # before the frozen bootloader performs its final flush.
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8")
+        async with stdio_server(anyio.wrap_file(sys.stdin), anyio.wrap_file(sys.stdout)) as (read, write):
             await server.run(read, write, server.create_initialization_options())
 
 

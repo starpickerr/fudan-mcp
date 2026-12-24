@@ -41,20 +41,26 @@ def local_path(value):
     return path
 
 
-def download_file(client, course_id, file_id, destination, check_cancelled):
+def file_metadata(client, course_id, file_id):
+    raw, _ = client.get(f'/api/v1/courses/{course_id}/files/{file_id}')
+    if (not isinstance(raw, dict) or str(raw.get('id')) != file_id
+            or raw.get('locked_for_user') or raw.get('hidden_for_user') or not raw.get('url')):
+        raise SyncError("学校端课程文件不可访问。", code='school_file_unavailable')
+    expected = raw.get('size')
+    if not isinstance(expected, int) or isinstance(expected, bool) or not 0 <= expected <= _MAX_FILE_SIZE:
+        raise SyncError("文件大小无效或超过 512 MB。", code='invalid_file')
+    return raw
+
+
+def download_file(client, course_id, file_id, destination, check_cancelled, *, metadata=None):
     path = local_path(destination)
     directory = _open_directory(path.parent)
     temporary = None
     try:
         if os.path.lexists(path):
             raise SyncError("目标文件已存在，请使用新文件名。", code='destination_exists')
-        raw, _ = client.get(f'/api/v1/courses/{course_id}/files/{file_id}')
-        if (not isinstance(raw, dict) or str(raw.get('id')) != file_id
-                or raw.get('locked_for_user') or raw.get('hidden_for_user') or not raw.get('url')):
-            raise SyncError("学校端课程文件不可访问。", code='school_file_unavailable')
-        expected = raw.get('size')
-        if not isinstance(expected, int) or isinstance(expected, bool) or not 0 <= expected <= _MAX_FILE_SIZE:
-            raise SyncError("文件大小无效或超过 512 MB。", code='invalid_file')
+        raw = file_metadata(client, course_id, file_id) if metadata is None else metadata
+        expected = raw['size']
         temporary, digest = _download(client, raw['url'], directory, client.cancel_event if hasattr(client, 'cancel_event') else None,
                                       expected_size=expected)
         actual = file_access.inspect(directory, temporary).st_size

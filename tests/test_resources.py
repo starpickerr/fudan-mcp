@@ -143,7 +143,7 @@ class ResourceMenuTests(unittest.TestCase):
             self.assertEqual(ui.resources_menu(self.config, "grades"), 0)
         saved = list((self.root / "output").rglob("*.md"))
         self.assertEqual([path.name for path in saved], ["条目25__25.md"])
-        self.assertEqual(saved[0].read_text(), "详情25\n")
+        self.assertEqual(saved[0].read_text(encoding="utf-8"), "详情25\n")
         self.assertIn("第 2/2 页", output.getvalue())
 
     def test_quiz_browser_action_opens_details_page(self):

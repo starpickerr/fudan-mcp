@@ -9,6 +9,7 @@ description = "Independent local elearning MCP server"
 requires-python = ">=3.11"
 dependencies = [
     "certifi",
+    "pypdf==6.19.0",
     "mcp==1.30.0",
     "playwright>=1.40,<2",
     "pywin32>=310; sys_platform == 'win32'",
@@ -21,7 +22,7 @@ elearning-mcp = "elearning_mcp.server:cli"
 include = ["elearning_mcp*"]
 
 [tool.setuptools.package-data]
-elearning_mcp = ["*.json", "*.sql"]
+elearning_mcp = ["*.json", "*.sql", "*.swift", "*.cs"]
 
 [project.optional-dependencies]
 build = ["pyinstaller==6.22.3"]

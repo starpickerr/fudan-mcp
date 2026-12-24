@@ -18,7 +18,7 @@ if (!['darwin-arm64', 'win32-x64'].includes(target)) {
   throw new Error(`Build the plugin on macOS Apple Silicon or Windows x64 (current: ${target}).`)
 }
 const files = ['mcp_server.py', 'pyproject.toml', ...(await readdir(join(repo, source.module)))
-  .filter(name => /\.(py|json|sql)$/.test(name)).map(name => source.module + '/' + name)].sort()
+  .filter(name => /\.(py|json|sql|swift|cs)$/.test(name)).map(name => source.module + '/' + name)].sort()
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 const identity = (await Promise.all(files.map(async name => {
   const content = await readFile(join(repo, name), 'utf8')

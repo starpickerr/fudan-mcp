@@ -15,10 +15,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .client import ensure_login
-from .courses import course_list, list_files, select_courses
+from .courses import course_list, list_files, select_courses, module_files
 from .errors import LoginRequired, SyncCancelled, SyncError
 from .file_sync import sync_files as _sync_files
 from .source import ElearningSource
+from .overview import overview_rows
 from .store import ElearningStore, account_id
 from .utils import parse_date
 from . import transfers
@@ -138,10 +139,21 @@ class ElearningService:
             raise ValueError("file_extensions 必须是扩展名列表，例如 pdf、ppt、pptx")
         return {value.lstrip(".").lower() for value in values}
 
-    def fetch(self, since=None, until=None, course_ids=None, offset=0, limit=20, cursors=None, resource_types=None):
-        """Windowed read; optional Host-owned cursors enable incremental briefing reads."""
+    def fetch(self, since=None, until=None, course_ids=None, offset=0, limit=20, cursors=None, resource_types=None,
+              view=None, query=None, item_type=None, item_id=None):
+        """Time-independent course views or a windowed read with optional Host cursors."""
         if cursors is not None and (not isinstance(cursors, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in cursors.items())):
             raise ValueError("cursors 必须是字符串游标对象")
+        if view is not None:
+            if view not in ("grades", "todo") or any(x is not None for x in (cursors, since, until, resource_types)):
+                raise ValueError("整课查询使用 grades 或 todo，不与时间窗、游标或资源类型混用")
+            if item_type not in (None, "assignment", "quiz") or (query is not None and not isinstance(query, str)):
+                raise ValueError("请核对项目类型和名称")
+            if item_id is not None:
+                transfers.numeric_id(item_id)
+            resource_types = ["grade"] if view == "grades" else ["assignment", "quiz"]
+        elif any(x is not None for x in (item_type, query, item_id)):
+            raise ValueError("按项目筛选时请指定 view")
         valid_types = {'announcement', 'assignment', 'quiz', 'grade', 'course_grade', 'file'}
         if resource_types is not None and (not isinstance(resource_types, list) or not resource_types
                 or any(not isinstance(kind, str) or kind not in valid_types for kind in resource_types)):
@@ -164,6 +176,8 @@ class ElearningService:
             self._authorize_courses(cfg, selected)
         window = {"start": start.astimezone(timezone.utc).isoformat(),
                   "end": end.astimezone(timezone.utc).isoformat()}
+        if view:
+            window["start"] = None
         client_factory = self._client
         if course_ids is not None or not selected:
             client = self._client(cfg)
@@ -181,10 +195,14 @@ class ElearningService:
         source = ElearningSource({**cfg, "courses": selected}, self.store, client_factory=client_factory,
                                  cancel_event=self.cancel_event, briefing_only=cursors is not None,
                                  include_existing_actionable=cursors is None)
-        fetched = source.fetch({**(cursors or {}), "since": window["start"], "until": window["end"]}, resource_types)
-        rows = sorted((item for item in fetched.items if start < parse_date(item.occurred_at) <= end
-                       and (resource_types is None or item.payload.get('resource_type') in resource_types)),
-                      key=lambda item: (item.occurred_at, item.source_id))
+        fetch_window = {**(cursors or {}), "since": window["start"], "until": window["end"]}
+        fetched = source.fetch(fetch_window, resource_types, overview=bool(view))
+        if view:
+            rows = overview_rows(fetched.items, view, query, item_type, item_id)
+        else:
+            rows = sorted((item for item in fetched.items if start < parse_date(item.occurred_at) <= end
+                           and (resource_types is None or item.payload.get('resource_type') in resource_types)),
+                          key=lambda item: (item.occurred_at, item.source_id))
         page = rows[offset:offset + limit]
         return {"source_items": [asdict(item) for item in page], "total": len(rows),
                 "next_offset": offset + len(page) if offset + len(page) < len(rows) else None,
@@ -228,6 +246,12 @@ class ElearningService:
         self._authorize_courses(cfg, [course_id])
         return transfers.download_file(self._client(cfg), course_id, fid, destination, self._check_cancelled)
 
+    def read_file(self, course_id, file_id, offset=0):
+        from .reading import read_file
+        cfg, client = self._transfer_context(course_id)
+        fid = transfers.file_id_from_link(file_id, cfg["base_url"], course_id)
+        return read_file(client, course_id, fid, self._check_cancelled, offset)
+
     def get_assignment(self, course_id, assignment_id):
         transfers.numeric_id(assignment_id)
         _, client = self._transfer_context(course_id)
@@ -268,6 +292,9 @@ class ElearningService:
                 continue
             try:
                 files, warnings = list_files(client, course["id"])
+                if params.get("by_module"):
+                    files, issues = module_files(client, course["id"], files)
+                    warnings.extend(issues)
                 self._check_cancelled()
                 errors.extend(f"{course['name']}：{warning}" for warning in warnings)
                 rows.extend((course, raw) for raw in files
@@ -278,21 +305,25 @@ class ElearningService:
                 raise
             except SyncError as exc:
                 errors.append(f"{course['name']} / files：{exc}")
-        rows.sort(key=lambda pair: (str(pair[0]["id"]), str(pair[1]["id"])))
+        if not params.get("by_module"):
+            rows.sort(key=lambda pair: (str(pair[0]["id"]), str(pair[1]["id"])))
         missing = requested_files - {str(raw["id"]) for _, raw in rows}
         if missing:
             errors.append("以下课程文件未在筛选结果中找到：" + "、".join(sorted(missing)))
         return client, rows, errors
 
-    def list_files(self, course_ids=None, file_ids=None, file_extensions=None, offset=0, limit=20):
+    def list_files(self, course_ids=None, file_ids=None, file_extensions=None, offset=0, limit=20, by_module=False):
         cfg = self._credentialed_settings()
         params = {"course_ids": course_ids, "file_ids": file_ids, "file_extensions": file_extensions}
         offset, limit = self._page({"offset": offset, "limit": limit}, maximum=200)
+        if not isinstance(by_module, bool):
+            raise ValueError("by_module 必须是布尔值")
+        params["by_module"] = by_module
         _, rows, errors = self._file_rows(cfg, params, authorized=False)
         page = rows[offset:offset + limit]
         return {"status": "partial" if errors else "completed", "total": len(rows),
                 "next_offset": offset + len(page) if offset + len(page) < len(rows) else None,
-                "files": [{"course_id": str(course["id"]), "course_name": course.get("name", ""),
+                "files": [{**({"modules": raw["modules"]} if by_module else {}), "course_id": str(course["id"]), "course_name": course.get("name", ""),
                            "file_id": str(raw["id"]), "filename": raw.get("filename") or raw.get("display_name") or "",
                            "size": raw.get("size"), "updated_at": raw.get("updated_at") or raw.get("modified_at"),
                            "page_url": f"{cfg['base_url'].rstrip('/')}/courses/{course['id']}/files/{raw['id']}"}

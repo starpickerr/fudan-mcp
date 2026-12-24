@@ -14,7 +14,9 @@ from .errors import LoginRequired, SyncCancelled, SyncError
 from .models import FetchResult, FetchedItem
 from .store import account_id
 from .gradebook import grade_reader, student_grades, totals
-from .utils import parse_date
+from .utils import parse_date, display_date
+from .reading import notice_images
+from .overview import is_quiz, link_quizzes, notice_links, student_fields
 
 logger = logging.getLogger("stella.elearning.source")
 
@@ -29,7 +31,7 @@ class ElearningSource:
         self.account_id = account_id(config)
         self.display_name = "eLearning · " + config["username"]
         self.client_factory = client_factory
-        # File downloads are exclusively initiated by sync_files.
+        # Briefings never sync course folders. Only referenced notice images are read temporarily.
         self.cancel_event = cancel_event
         self.on_items_ready = on_items_ready
         self.briefing_only = briefing_only
@@ -39,7 +41,7 @@ class ElearningSource:
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise SyncCancelled("eLearning 读取已取消")
 
-    def fetch(self, cursors, resource_types=None):
+    def fetch(self, cursors, resource_types=None, *, overview=False):
         enabled = set(resource_types or ("assignment", "grade", "announcement", "quiz", "file", "course_grade"))
         self._check_cancelled()
         if not self.config["courses"]:
@@ -56,7 +58,7 @@ class ElearningSource:
         start, end = parse_date(cursors.get("since")), parse_date(cursors.get("until"))
         observed = end or datetime.now(timezone.utc)
         items, errors, quiz_not_found = [], [], []
-        assignments_by_course = {}
+        assignments_by_course, quizzes_by_course, notices = {}, {}, {}
         reads = 0
 
         def add(course, kind, raw, title, body, url, sender="", actionable=False, summary=""):
@@ -85,6 +87,17 @@ class ElearningSource:
                 occurred = observed
             state[key] = {"fingerprint": fingerprint, "occurred_at": occurred.isoformat()}
             extra = {}
+            if kind in ("grade", "assignment", "quiz"):
+                extra.update(student_fields(raw, kind, observed))
+            if kind in ("assignment", "quiz"):
+                due = raw.get("due_at")
+                state[key]["due_at"] = due
+                if self.briefing_only and "due_at" in previous and previous["due_at"] != due:
+                    extra["previous_due_at"] = previous["due_at"]
+                    summary = "截止时间变更（北京时间）" + display_date(previous["due_at"]) + " → " + display_date(due)
+                    body = summary + "\n\n" + body
+                    occurred = observed
+                    state[key]["occurred_at"] = occurred.isoformat()
             if scoring:
                 state[key]["facts"] = facts
                 if kind == "course_grade":
@@ -105,8 +118,23 @@ class ElearningSource:
             # Keep records arriving during the fetch (and future-dated records)
             # in the catalog. The pipeline applies the final (start, end]
             # window after fetching, just as it does for IMAP.
+            if (self.briefing_only and not scoring and previous.get("fingerprint") == fingerprint
+                    and not previous.get("deferred")):
+                return
+            if self.briefing_only and end and occurred > end:
+                state[key]["deferred"] = True
+                return
             if start and occurred <= start:
                 return
+            if kind == "announcement":
+                related = notice_links(course, raw, assignments_by_course[str(course["id"])], client.base)
+                if related:
+                    extra["related_entities"] = list(related)
+                    body += "\n\n" + "\n".join(related.values())
+                if self.briefing_only:
+                    image_text = notice_images(client, str(course["id"]), raw.get("message"), self._check_cancelled)
+                    if image_text:
+                        body += "\n\n" + image_text
             items.append(FetchedItem(source=self.name, account_id=self.account_id, source_id=key, thread_id=key,
                 sender=sender or course["name"], title=course["name"] + " · " + title,
                 snippet=summary, occurred_at=occurred.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -150,10 +178,11 @@ class ElearningSource:
         books = {}
         if enabled & {"grade", "course_grade"}:
             try:
-                with grade_reader(client) as reader:
+                with grade_reader(client, include_totals="course_grade" in enabled) as reader:
                     for course in courses:
                         try:
                             books[course["id"]] = reader(course["id"])
+                            reads += 1
                         except (LoginRequired, SyncCancelled):
                             raise
                         except SyncError as exc:
@@ -163,18 +192,26 @@ class ElearningSource:
             except SyncError as exc:
                 errors.append(str(exc))
 
-        # Assignments are the small actionable set. A listener can see them
-        # before the larger announcement and file catalogs finish.
+        # Link the course lists before emitting items. Defer file and image
+        # downloads until after listeners have received the assignments.
         for course in courses:
             self._check_cancelled()
-            need_assignments = "assignment" in enabled or ("grade" in enabled and books.get(course["id"]) is None)
+            need_assignments = enabled & {"assignment", "grade"}
             assignments = (read(course, "assignments", {"include[]": ["submission", "submission_comments"]})
                            if need_assignments else [])
-            assignments_by_course[str(course["id"])] = assignments if "assignment" in enabled else []
+            notices[course["id"]] = (read(course, "discussion_topics", {"only_announcements": "true"})
+                                     if "announcement" in enabled else [])
+            self._check_cancelled()
+            # Some graded quizzes expose only the reverse assignment_id link.
+            quizzes = read(course, "quizzes") if "quiz" in enabled or overview else []
+            assignments, remaining = link_quizzes(assignments, quizzes)
+            assignments_by_course[str(course["id"])] = assignments
+            if "quiz" in enabled:
+                quizzes_by_course[str(course["id"])] = remaining if "assignment" in enabled else quizzes
             for raw in assignments if "assignment" in enabled else []:
                 self._check_cancelled()
                 page = raw.get("html_url") or "{}/courses/{}/assignments/{}".format(client.base, course["id"], raw["id"])
-                if raw.get("is_quiz_assignment") or raw.get("quiz_id"):
+                if is_quiz(raw):
                     document = quiz(client, course, raw, from_assignment=True)
                     add(course, "assignment", raw, document.title, document.text, page, actionable=True, summary=document.summary)
                 else:
@@ -199,18 +236,13 @@ class ElearningSource:
 
         for course in courses:
             self._check_cancelled()
-            for raw in read(course, "discussion_topics", {"only_announcements": "true"}) if "announcement" in enabled else []:
+            for raw in notices[course["id"]]:
                 self._check_cancelled()
                 document = announcement(client, course, raw)
                 add(course, "announcement", raw, document.title, document.text, document.url,
                     (raw.get("author") or {}).get("display_name", ""), summary=document.summary)
-            assignments = assignments_by_course[str(course["id"])]
-            known_quizzes = {str(row["quiz_id"]) for row in assignments if row.get("quiz_id")}
-            known_quiz_assignments = {str(row["id"]) for row in assignments if row.get("is_quiz_assignment") or row.get("quiz_id")}
-            for raw in read(course, "quizzes") if "quiz" in enabled else []:
+            for raw in quizzes_by_course.get(str(course["id"]), []):
                 self._check_cancelled()
-                if str(raw["id"]) in known_quizzes or str(raw.get("assignment_id")) in known_quiz_assignments:
-                    continue
                 document = quiz(client, course, raw)
                 add(course, "quiz", raw, document.title, document.text, document.url, actionable=True, summary=document.summary)
             for raw in files(course) if "file" in enabled else []:
@@ -221,12 +253,15 @@ class ElearningSource:
                     course["name"], title, raw.get("size", "未提供"), raw.get("updated_at") or raw.get("modified_at") or "未提供", page)
                 add(course, "file", raw, title, body, page, summary="{} 字节".format(raw["size"]) if raw.get("size") is not None else "")
             if "course_grade" in enabled and course["id"] in books:
+                book = books[course["id"]]
+                if book and (not book["total"] or book["graded_only"] is None):
+                    # A course may publish individual grades without any totals.
+                    continue
                 entries = read(course, "enrollments", {"user_id": str(profile["id"]), "type[]": "StudentEnrollment"})
                 if books[course["id"]] and not entries:
                     errors.append(f"{course['name']} / 未找到本人的课程计分记录。")
                 for raw in entries:
                     self._check_cancelled()
-                    book = books[course["id"]]
                     if book:
                         raw = {**raw, "gradebook": totals(book, course)}
                     document = course_grade(client, course, raw)
