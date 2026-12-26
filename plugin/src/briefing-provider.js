@@ -105,7 +105,17 @@ export function briefingProvider(service) {
       if (JSON.stringify(await verify(account_id,generation))!==JSON.stringify(allowed)) throw Error('课程范围已变化。')
       const result = results[0]?.result
       const page = result?.value?.structuredContent?.value ?? result?.value
-      if (result?.isError || !Array.isArray(page?.source_items)) throw Error('课程采集失败，请检查插件连接。')
+      // Only fixed diagnostics can cross into briefing history. Service messages
+      // and browser errors may contain account details or private course URLs.
+      if (!result || result.isError) {
+        let code
+        try { code = JSON.parse(result?.error?.message)?.error_code } catch {}
+        if (['login_required','login_timeout','login_form_error'].includes(code)) throw Error('学校登录未完成，请检查账号连接。')
+        if (code==='network_timeout') throw Error('课程请求超时，请重试。')
+        if (code==='read_failed') throw Error('课程内容解析失败。')
+        throw Error('课程请求失败，请检查插件连接。')
+      }
+      if (!Array.isArray(page?.source_items)) throw Error('课程数据解析失败。')
       const items = page.source_items.map(row=>{
         if (row.account_id && row.account_id!==account_id || !selected.includes(row.payload?.resource_type) ||
             courses && !courses.includes(String(row.payload?.course_id))) throw Error('课程来源范围已变化。')

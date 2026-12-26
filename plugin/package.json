@@ -1,6 +1,6 @@
 {
   "name": "@starpickerr/dsh-fudan-elearning",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "复旦校园助手，使用 fudan-mcp 查询教务及 eLearning 课程",
   "type": "module",
   "license": "MIT",

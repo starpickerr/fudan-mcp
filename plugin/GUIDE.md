@@ -4,18 +4,32 @@
 
 DSH 管理本机复旦统一身份认证账号。插件使用原凭据键与业务目录，沿用已选课程范围和简报来源。教务查询需要本人在当前连接中开启。同一个 Profile 不同时启用新旧包。
 
-独立 MCP 服务的用法见本仓根 README。构建插件时将 Alcor 产品仓克隆到相邻的 `dsh-alcor-secretary/` 目录，或将 `ALCOR_SOURCE` 指向 Alcor 检出目录。使用 Python 3.12 的 Conda 环境或本仓 `.venv`，从本仓根目录运行：
+[安装与初次使用](../README.md#安装插件) · [独立 MCP](../MCP.md) · [贡献与离线测试](../CONTRIBUTING.md) · [持续集成](../.github/workflows/dsh-plugin.yml)
 
-```text
-python -m pip install --require-hashes -r requirements.lock
-python -m pip install PyInstaller==6.22.3
+## 构建插件
+
+下列命令用于开发分支。要复现已发布的构建，请使用对应发布标签和该标签工作流指定的共享源码提交。当前工作流使用 Python 3.12 和 Node.js 26。平台组件分别在 Apple 芯片的 Mac 和 Windows x64 构建。
+
+将 [Alcor 仓库](https://github.com/starpickerr/dsh-alcor-secretary) 检出到相邻的 `dsh-alcor-secretary/` 目录，或将 `ALCOR_SOURCE` 指向它的检出目录。构建脚本从该仓读取共享的界面和宿主策略。安装完成的 eLearning 插件可独立运行。
+
+在 eLearning 仓库根目录使用专用 Python 3.12 环境。下例适用于 macOS，在 Windows 上将 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`。如已激活其他 Conda 环境，请将 `DSH_SOURCE_PYTHON` 设为目标解释器的绝对路径。
+
+```sh
+python -m venv .venv
+.venv/bin/python -m pip install --require-hashes -r requirements.lock
+.venv/bin/python -m pip install PyInstaller==6.22.3
+npm ci --prefix plugin --ignore-scripts
 cd plugin
-npm ci
 npm run pack:public
 npm run pack:platform
+npm run test:pack
 ```
 
-仓库中的构建清单设为 private；只发布上述命令输出的归档，不从源码目录直接发布。维护者在 Apple Silicon 与 Windows x64 分别构建平台包，在 npm 公开发布两个精确版本的平台包后，再发布一份通用插件包。离线测试可用 `npm run pack:local -- /absolute/output` 生成带服务的单平台归档（不可发布）。
+构建过程会获取浏览器运行文件并在本机冻结服务。`pack:public` 生成通用插件包，`pack:platform` 生成当前系统对应的平台包，`test:pack` 验证两者的配对。冻结依赖清单仅用于构建。完整 Python 测试另需 [CLI 和测试依赖](../CLI.md#日志与测试)。
+
+在生成两份归档的 `plugin/` 目录执行 `npm run test:host`，可以按清单依次安装对应版本的 DSH Host，使用临时 Profile 校验账号接口及重启。该步骤需要网络下载工具依赖，无需学校账号。发布前仍需完成[工作流](../.github/workflows/dsh-plugin.yml)中各目标平台的验证。
+
+仓库中的构建清单设为 private；只发布上述命令输出的归档，不从源码目录直接发布。维护者在 Apple Silicon 与 Windows x64 分别构建平台包，在 npm 公开发布两个精确版本的平台包后，再发布一份通用插件包。本地测试可在已存在的输出目录使用 `npm run pack:local -- /absolute/output` 生成带服务的单平台归档（不可发布）。
 
 从 0.2.6 起，平台包把冻结服务和配套的 Chromium 一起放在 `server.tar.gz` 中，构建按 npm 的实际解包大小限制在 240 MiB 以内。首次启用时插件在当前 Profile 缓存中校验并展开这份归档，重启复用同一版本。无需安装脚本、联网下载浏览器或更改更新源；缓存与账号数据分开存放。
 

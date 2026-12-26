@@ -75,3 +75,21 @@ test('agent course list keeps student-visible status and dates without sending e
   assert.equal(item.lock_at,payload.lock_at)
   assert(!Object.hasOwn(item,'body'))
 })
+
+test('provider preserves failure stages without forwarding raw login or network details', async()=>{
+  const secret='https://example.invalid/?password=private'
+  const result={isError:true,error:{}}
+  const provider=briefingProvider({...service,ctx:{tools:{execute:async()=>({results:[{result}]})}}})
+  for(const [error_code,reason] of [['login_required',/登录/],['login_timeout',/登录/],['network_timeout',/超时/],
+    ['school_http_error',/请求/],['read_failed',/解析/],[secret,/请求/]]){
+    result.error.message=JSON.stringify({error_code,message:secret})
+    await assert.rejects(provider.fetch(args,signal),error=>{
+      assert.match(error.message,reason)
+      assert.equal(error.message.includes(secret),false)
+      return true
+    })
+  }
+  result.isError=false
+  result.value={source_items:'not a list'}
+  await assert.rejects(provider.fetch(args,signal),/解析/)
+})
