@@ -22,27 +22,27 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: dsh-fudan-elearning
+        working-directory: fudan-mcp
     steps:
       - uses: actions/checkout@v7
         with:
-          path: dsh-fudan-elearning
+          path: fudan-mcp
       - uses: actions/checkout@v7
         with:
           repository: starpickerr/dsh-alcor-secretary
-          ref: 99b85104272e129338becdd1490006d3e6817cf3
+          ref: de64f4154165b099e66c9b8a3df17a757f49a3de
           path: dsh-alcor-secretary
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: dsh-fudan-elearning/requirements.lock
+          cache-dependency-path: fudan-mcp/requirements.lock
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
-          cache-dependency-path: dsh-fudan-elearning/plugin/package-lock.json
+          cache-dependency-path: fudan-mcp/plugin/package-lock.json
       - run: |
           python -m venv .venv
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -52,16 +52,22 @@ jobs:
           fi
           "$python_exe" -m pip install --require-hashes -r requirements.lock
           "$python_exe" -m pip install PyInstaller==6.22.3
-          "$python_exe" -m unittest tests.test_transfer_client tests.test_assignment_transfers tests.test_dsh_credentials tests.test_aws_chunked_downloads
+          "$python_exe" -m unittest tests.test_transfer_client tests.test_assignment_transfers tests.test_dsh_credentials tests.test_aws_chunked_downloads tests.test_academics tests.test_cli_account tests.test_server_version
           npm ci --prefix plugin --ignore-scripts
         shell: bash
       - name: Read exact supported DSH versions
         id: versions
         shell: bash
         run: |
-          node -e "const pkg=require('./plugin/package.json'); const versions=pkg.engines.dsh.split(' || '); require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT,'version='+pkg.version+'\nhosts='+JSON.stringify(versions)+'\n')"
+          node <<'JS'
+          const pkg = require('./plugin/package.json')
+          const hosts = pkg.engines.dsh.split(' || ')
+          const wrapper = pkg.name.slice(1).replace('/', '-') + '-' + pkg.version + '.tgz'
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT,
+            'wrapper=' + wrapper + '\nhosts=' + JSON.stringify(hosts) + '\n')
+          JS
       - name: Build and verify the offline npm plugin
-        working-directory: dsh-fudan-elearning/plugin
+        working-directory: fudan-mcp/plugin
         shell: bash
         run: |
           node --test ../tests/runtime-cache.test.mjs
@@ -72,12 +78,12 @@ jobs:
         if: runner.os == 'macOS'
         with:
           name: release-wrapper
-          path: dsh-fudan-elearning/plugin/starpickerr-dsh-fudan-elearning-${{ steps.versions.outputs.version }}.tgz
+          path: fudan-mcp/plugin/${{ steps.versions.outputs.wrapper }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: dsh-plugin-${{ matrix.platform }}
-          path: dsh-fudan-elearning/plugin/*.tgz
+          path: fudan-mcp/plugin/*.tgz
           if-no-files-found: error
 
   host:

@@ -24,11 +24,18 @@ export function SchoolConnection({ api }) {
     <span className="alcor-school-account-state">{!account ? '正在读取…' : account.configured ? '账号已保存' : '未配置账号'}</span>
     <form autoComplete="off" onSubmit={event => { event.preventDefault(); const input = { username, password }; void run(async () => { await unwrap(api.saveElearningAccount(input)); setPassword(''); await load(); setNotice('账号已保存。') }) }}>
       <Field label="学工号"><Input required maxLength={160} autoComplete="off" disabled={busy || !account?.writable} value={username} onChange={event => { setUsername(event.target.value); setNotice('') }} /></Field>
-      <Field label="eLearning 密码"><Input required type="password" maxLength={4096} autoComplete="new-password" disabled={busy || !account?.writable} placeholder={savedPassword ? '********' : ''} aria-description={savedPassword ? '密码已保存，输入新密码以替换。' : undefined} value={password} onChange={event => { setPassword(event.target.value); setNotice('') }} /></Field>
+      <Field label="复旦统一身份认证密码"><Input required type="password" maxLength={4096} autoComplete="new-password" disabled={busy || !account?.writable} placeholder={savedPassword ? '********' : ''} aria-description={savedPassword ? '密码已保存，输入新密码以替换。' : undefined} value={password} onChange={event => { setPassword(event.target.value); setNotice('') }} /></Field>
       <div className="alcor-actions"><Button type="submit" variant="primary" disabled={busy || !account?.writable || !username.trim() || !password}>保存账号</Button>{account?.configured && <Button type="button" variant="ghost" disabled={busy} onClick={() => setRemoving(true)}>移除账号</Button>}</div>
     </form>
     {removing && <div className="alcor-school-remove"><Notice tone="warning">移除账号会停止后续访问，历史记录保留。</Notice><div className="alcor-actions"><Button variant="outline" disabled={busy} onClick={() => run(async () => { await unwrap(api.removeElearningAccount({})); setPassword(''); await load(); setRemoving(false); setNotice('账号已移除，历史记录已保留。') })}>确认移除账号</Button><Button variant="ghost" disabled={busy} onClick={() => setRemoving(false)}>取消</Button></div></div>}
     <div className="alcor-school-test"><Button variant="outline" disabled={busy || !savedPassword || !!password} onClick={() => run(async () => { const result = await unwrap(api.checkElearning({})); setNoticeTone(result.status === 'ready' ? 'success' : 'warning'); setNotice(result.status === 'ready' ? `连接有效，可访问 ${result.courseCount} 门课程。` : checkMessage(result)) })}>测试连接</Button></div>
+    {account?.connected && savedPassword && <div className="alcor-school-test">
+      <span>教务只读查询可访问本人的课程、考试、成绩、排名、P/NP 和培养方案进度。重启或更换账号后关闭。</span>
+      <Button variant="outline" disabled={busy || !!password} onClick={() => run(async () => {
+        try { await unwrap(api.setAcademicAccess({ username, enabled: !account.academic })) }
+        finally { await load() }
+      })}>{account.academic ? '关闭教务查询' : '本次连接允许教务查询'}</Button>
+    </div>}
     {error && <Notice tone="error" role="alert">{error}</Notice>}{notice && <Notice tone={noticeTone} role="status">{notice}</Notice>}
   </section>
 }

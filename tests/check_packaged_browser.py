@@ -35,7 +35,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
     server = parser.parse_args().server
-    binary = server / ("elearning-mcp.exe" if os.name == "nt" else "elearning-mcp")
+    binary = server / ("fudan-mcp.exe" if os.name == "nt" else "fudan-mcp")
     helper = server / ("course-ocr.exe" if os.name == "nt" else "course-ocr")
     assert helper.is_file() and os.access(helper, os.X_OK), "Missing native course image reader"
     if os.name == "nt":

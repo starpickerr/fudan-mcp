@@ -1,5 +1,6 @@
 {
   "meta": {
-    "title": "dsh-fudan-elearning"
+    "title": "复旦校园助手",
+    "description": "Fudan Campus Assistant for class schedules, exams, grades, rankings and eLearning coursework."
   }
 }

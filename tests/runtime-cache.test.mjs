@@ -9,7 +9,7 @@ import { ensureRuntime } from '../plugin/src/runtime-cache.js'
 
 const { create } = createRequire(new URL('../plugin/package.json', import.meta.url))('tar')
 const target = process.platform + '-' + process.arch
-const binary = process.platform === 'win32' ? 'elearning-mcp.exe' : 'elearning-mcp'
+const binary = process.platform === 'win32' ? 'fudan-mcp.exe' : 'fudan-mcp'
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'elearning-runtime-')))

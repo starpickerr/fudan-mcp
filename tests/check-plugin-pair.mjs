@@ -32,6 +32,12 @@ try {
   assert.deepEqual(manifest.optionalDependencies, { [name + '-' + target]: version, [name + '-' + other]: version })
   assert(!manifest.private && manifest.dsh.bundle && !existsSync(join(wrapper, 'server')))
   assert(!existsSync(wrapper + '-' + other))
+  for (const language of ['en', 'zh']) {
+    const locale = JSON.parse(await readFile(join(wrapper, 'locale', language + '.json')))
+    assert.equal(locale.meta.title, '复旦校园助手')
+  }
+  assert.equal(manifest.repository.url, 'git+https://github.com/starpickerr/fudan-mcp.git')
+  assert((await readFile(join(wrapper, 'cordis.patch.yml'), 'utf8')).includes(`name: '${name}'`))
   // npm's unpackedSize is what the mirror limits, not the size of the outer .tgz.
   for (const file of [archive(''), archive('-' + target)]) {
     const output = execFileSync(process.execPath,

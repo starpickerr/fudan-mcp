@@ -23,7 +23,7 @@ delete env.ALCOR_ELEARNING_CREDENTIAL
 delete env.ALCOR_DEV
 for(const key of Object.keys(env))if(/(?:npm_token|node_auth_token|github_token)/i.test(key))delete env[key]
 
-async function smoke(command,args){
+async function smoke(command,args,restarted){
   const child=spawn(command,[...args,'--profile','web','--no-open','--host','127.0.0.1','--port','0'],
     {cwd:home,env,stdio:['ignore','pipe','pipe']})
   let output=''
@@ -41,15 +41,35 @@ async function smoke(command,args){
     const cookie=entry.headers.get('set-cookie')?.split(';')[0]
     assert(cookie)
     const origin=new URL(url).origin
-    const method='alcorSchool/elearningAccount'
-    const response=await fetch(origin+'/api/'+method,{method:'POST',
-      headers:{Origin:origin,Cookie:cookie,'content-type':'application/json'},
-      body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method,payload:{args:{request:{}}}})})
-    const {result}=await response.json()
-    assert.equal(result?.ok,true,result?.error?.code)
-    assert.equal(result.value.installed,true)
-    assert.equal(result.value.configured,false)
-    assert.equal(result.value.connected,false)
+    async function school(name,request={}) {
+      const method='alcorSchool/'+name
+      const response=await fetch(origin+'/api/'+method,{method:'POST',
+        headers:{Origin:origin,Cookie:cookie,'content-type':'application/json'},
+        body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method,payload:{args:{request}}})})
+      const {result}=await response.json()
+      assert.equal(result?.ok,true,result?.error?.code)
+      return result.value
+    }
+    const state=await school('elearningAccount')
+    assert.equal(state.installed,true)
+    const username='synthetic-student'
+    // The DSH credential survives restart. Access to academic records must not.
+    if (restarted) {
+      assert.equal(state.username,username)
+      assert.equal(state.configured,true)
+      assert.equal(state.connected,true)
+      assert.equal(state.academic,false)
+      assert.equal((await school('setAcademicAccess',{username,enabled:true})).academic,true)
+      assert.equal((await school('setAcademicAccess',{username,enabled:false})).academic,false)
+      assert.equal((await school('removeElearningAccount')).connected,false)
+      assert.equal((await school('elearningAccount')).configured,false)
+    } else {
+      assert.equal(state.configured,false)
+      assert.equal(state.connected,false)
+      assert.equal((await school('saveElearningAccount',{username,password:'synthetic-test-only'})).connected,true)
+      assert.equal((await school('elearningAccount')).academic,false)
+      assert.equal((await school('setAcademicAccess',{username,enabled:true})).academic,true)
+    }
   } catch(error) {
     console.error(output.replace(/([?&]token=)[^\s&]+/g,'$1[redacted]').slice(-2000))
     throw error
@@ -78,9 +98,9 @@ try {
     assert.equal(JSON.parse(await readFile(join(profile,'node_modules',key,'package.json'))).version,version)
   }
   async function verify(executable,params,label){
-    await smoke(executable,params)
-    await smoke(executable,params)
-    console.log('Official Host: installed, account RPC and restart verified',label,version,platform)
+    await smoke(executable,params,false)
+    await smoke(executable,params,true)
+    console.log('Official Host: credentials retained and academic access revoked after restart',label,version,platform)
   }
   if(command) await verify(command,args,'local')
   else for(const release of (process.env.TEST_DSH_VERSION ? [process.env.TEST_DSH_VERSION] : engines.dsh.split(' || '))){

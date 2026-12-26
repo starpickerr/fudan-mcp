@@ -1,3 +1,4 @@
+import { packageName, title } from './identity.js'
 import {withModeView} from '../../../dsh-alcor-secretary/packages/dsh-alcor-plugin-information/src/mode-view.jsx'
 import noticeStyle from '../../../dsh-alcor-secretary/packages/dsh-alcor-plugin-information/src/notice.css'
 import React from 'react'
@@ -8,16 +9,16 @@ import connectionStyle from '../../../dsh-alcor-secretary/packages/dsh-alcor-plu
 
 export const inject = ['configForms', 'slots', 'remote']
 function Settings({ api, view, sharing }) {
-  if (view === 'summary') return '连接复旦课程、作业和公告。'
+  if (view === 'summary') return '连接复旦教务和 eLearning，查询课表、考试、成绩和作业。'
   if (globalThis.__ALCOR_SCHOOL_DEV__) return <section className="alcor-source-settings">
-    <h2>复旦 eLearning</h2><DevCourses sharing={sharing}/>
+    <h2>{title}</h2><DevCourses sharing={sharing}/>
   </section>
-  return <section className="alcor-source-settings"><h2>复旦 eLearning</h2><SchoolConnection api={api} /></section>
+  return <section className="alcor-source-settings"><h2>{title}</h2><SchoolConnection api={api} /></section>
 }
 export async function apply(ctx) {
   ctx.effect(() => { const element = document.createElement('style'); element.textContent = style + connectionStyle + noticeStyle; document.head.append(element); return () => element.remove() })
   await ctx.remote.$mount(remote)
-  ctx.inject(['remote.alcorSchool'], inner => inner.slots.inject('plugins.bundle.config', () => inner.slots.register({ name: 'plugins.bundle.config', key: '@starpickerr/dsh-fudan-elearning', inject: () => ({ api: inner.remote.alcorSchool, sharing: globalThis.__ALCOR_DEV__ ? inner.remote.alcorSecretary : null }) }, withModeView(inner,'@alcor/elearning',Settings))))
+  ctx.inject(['remote.alcorSchool'], inner => inner.slots.inject('plugins.bundle.config', () => inner.slots.register({ name: 'plugins.bundle.config', key: packageName, inject: () => ({ api: inner.remote.alcorSchool, sharing: globalThis.__ALCOR_DEV__ ? inner.remote.alcorSecretary : null }) }, withModeView(inner,'@alcor/elearning',Settings))))
 }
 
 // Optional Alcor integration. No access to another profile or its credentials.

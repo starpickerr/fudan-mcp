@@ -1,3 +1,4 @@
+import { title } from './identity.js'
 import { briefingProvider } from './briefing-provider.js'
 import { schoolMode, schoolDenied, simulateSubmission, course } from './dev-school.js'
 import { summarizeCoursePage } from './elearning-list.js'
@@ -18,9 +19,13 @@ const courseScope = schema.array(schema.string().regex(/^[0-9]+$/)).min(1).nulla
 const accountId = username => 'canvas-' + createHash('sha256').update('https://elearning.fudan.edu.cn|' + username).digest('hex').slice(0, 16)
 
 export async function checkConnection(ctx) {
-  if (!ctx.tools.executable('mcp__elearning__list_courses')) return { status: 'disconnected' }
   const signal = AbortSignal.timeout(185000)
   try {
+    const name = 'mcp__elearning__list_courses'
+    const available = typeof ctx.tools.executable === 'function'
+      ? ctx.tools.executable(name)
+      : ctx.tools.getAll().some(tool => tool.name === name)
+    if (!available) return { status: 'disconnected' }
     const batch = await ctx.tools.execute({ signal, calls: [{ type: 'tool-call', id: 'alcor-elearning-check', name: 'mcp__elearning__list_courses', arguments: '{}' }] })
     if (signal.aborted) return { status: 'query_failed', code: 'timeout' }
     const result = batch.results[0]?.result
@@ -54,7 +59,7 @@ export default class Elearning extends Service {
 
   async [Service.init]() {
     if (schoolMode()==='daily') this.ctx.authorization.registerFlow({
-      key: accountKey, label: '复旦 eLearning', methods: [{ id: 'password', label: '学工号和密码' }],
+      key: accountKey, label: title, methods: [{ id: 'password', label: '学工号和密码' }],
       async run(session) {
         const username = await session.prompt({ kind: 'text', message: '学工号' })
         const password = await session.prompt({ kind: 'secret', message: '密码' })
@@ -67,7 +72,7 @@ export default class Elearning extends Service {
       if (!execution.name.startsWith('mcp__elearning__')) return decision
       const generation = this.generation
       const record = await this.ctx.credentials.readRecord(accountKey)
-      if (generation !== this.generation || !this.active || JSON.stringify(record) !== this.active) return { kind: 'deny', reason: 'eLearning 凭据已变化或尚未连接，请刷新连接。' }
+      if (generation !== this.generation || !this.active || JSON.stringify(record) !== this.active) return { kind: 'deny', reason: '复旦账号凭据已变化或尚未连接，请刷新连接。' }
       if (decision.kind === 'deny') return decision
       const denial = schoolDenied(execution.name)
       if (denial) return {kind:'deny',reason:denial}
@@ -77,7 +82,7 @@ export default class Elearning extends Service {
     this.ctx.tools.guard(execution => {
       if (!execution.name.startsWith('mcp__elearning__')) return
       if (schoolDenied(execution.name)) return schoolDenied(execution.name)
-      if (!this.active) return 'eLearning 凭据已变化或尚未连接，请刷新连接。'
+      if (!this.active) return '复旦账号凭据已变化或尚未连接，请刷新连接。'
       if (execution.arguments?.catalog === true && (execution.agent || !this.catalogCalls.has(execution.callId))) {
         return '完整课程目录只在本机课程设置中可用。'
       }
@@ -101,7 +106,19 @@ export default class Elearning extends Service {
     this.attempt = receipt.attempt
     return receipt
   }
-  refresh() {
+  // The owner opts in for this connection only. Credential changes and restarts revoke it.
+  async setAcademicAccess({ enabled, username }) {
+    if (schoolMode() !== 'daily') throw Error('开发环境不连接教务。')
+    const record = await this.ctx.credentials.readRecord(accountKey)
+    if (!this.active || JSON.stringify(record) !== this.active || record.payload.username.trim() !== username) {
+      throw Error('账号已变化，请刷新后重试。')
+    }
+    await this.refresh(enabled ? this.active : null)
+    return this.state({ includeUsername: true })
+  }
+
+  refresh(academicFor = null) {
+    this.academic = false
     const generation = ++this.generation
     this.active = null
     const operation = this.pending.then(async () => {
@@ -111,24 +128,29 @@ export default class Elearning extends Service {
       if (schoolMode() === 'mock') return
       const record = await this.ctx.credentials.readRecord(accountKey)
       if (!record) return
-      if (record.kind !== 'grant') throw new Error('eLearning 凭据格式无效，请重新输入。')
+      if (record.kind !== 'grant') throw new Error('复旦账号凭据格式无效，请重新输入。')
       const account = accountSchema.safeParse(record.payload)
-      if (!account.success) throw new Error('eLearning 凭据格式无效，请重新输入。')
+      if (!account.success) throw new Error('复旦账号凭据格式无效，请重新输入。')
       const { command, cwd } = await resolveRuntime(this.config.profile)
       if (this.closed || generation !== this.generation) return
+      const academic = academicFor !== null && academicFor === JSON.stringify(record)
       // Keep secrets out of plugin configuration/settings; only the child transport receives them.
-      this.connection = this.ctx.plugin(async inner => {
-        await McpClient.apply(inner, McpClient.Config({
+      this.connection = this.ctx.plugin({
+        inject: McpClient.inject,
+        apply: inner => McpClient.apply(inner, McpClient.Config({
           transport: 'stdio', serverName: 'elearning', command, cwd,
-          args: ['--data-dir', this.config.dataDir, '--dsh-credentials'],
+          args: ['--data-dir', this.config.dataDir, '--dsh-credentials', ...(academic ? ['--academic'] : [])],
           env: { ALCOR_ELEARNING_CREDENTIAL: JSON.stringify(account.data) },
           toolCallTimeoutMs: 180000, failOnStartupError: true,
         }))
       })
       await this.connection.await()
-      if (!this.closed && generation === this.generation) this.active = JSON.stringify(record)
+      if (!this.closed && generation === this.generation) {
+        this.active = JSON.stringify(record)
+        this.academic = academic
+      }
     })
-    this.pending = operation.catch(() => { this.ctx.logger.warn('eLearning 连接未就绪，请检查连接配置或重新保存账号。') })
+    this.pending = operation.catch(() => { this.ctx.logger.warn('复旦校园助手连接未就绪，请检查连接配置或重新保存账号。') })
     return operation
   }
 
@@ -138,7 +160,7 @@ export default class Elearning extends Service {
     // Older independently installed clients strictly accept only the four status fields.
     const record = includeUsername && await this.ctx.credentials.readRecord(accountKey)
     const account = record?.kind === 'grant' && accountSchema.safeParse(record.payload)
-    return { installed: true, configured: info.configured, connected: !!this.active, writable: info.writable, ...(account?.success ? { username: account.data.username } : {}) }
+    return { installed: true, configured: info.configured, connected: !!this.active, writable: info.writable, ...(account?.success ? { username: account.data.username, academic: !!this.academic } : {}) }
   }
 
   checkConnection() { return checkConnection(this.ctx) }
@@ -180,7 +202,7 @@ export default class Elearning extends Service {
         type: 'tool-call', id, name: 'mcp__elearning__list_courses', arguments: '{"catalog":true}',
       }] })
       const result = results[0]?.result
-      if (!result || result.isError) throw new Error('无法读取课程目录，请在 eLearning 插件中测试连接。')
+      if (!result || result.isError) throw new Error('无法读取课程目录，请在 复旦校园助手中测试连接。')
       return result.value?.structuredContent?.value
     } finally { this.catalogCalls.delete(id) }
   }
@@ -191,7 +213,7 @@ export default class Elearning extends Service {
     return this.queueScope(async () => {
       const record = await this.ctx.credentials.readRecord(accountKey)
       if (!this.active || JSON.stringify(record) !== this.active || accountId(record.payload.username.trim()) !== id) {
-        throw new Error('eLearning 账号已变更，请刷新课程范围。')
+        throw new Error('复旦账号已变更，请刷新课程范围。')
       }
       const current = await this.readScope(id)
       if (current?.length !== previous?.length || current?.some(value => !previous.includes(value))) {
@@ -225,7 +247,7 @@ export default class Elearning extends Service {
       } })
       await this.pending
       return this.state()
-    } catch { throw new Error('无法保存 eLearning 凭据，请检查 DSH 凭据库是否可写。') }
+    } catch { throw new Error('无法保存 复旦账号凭据，请检查 DSH 凭据库是否可写。') }
   }
 
   async remove() {

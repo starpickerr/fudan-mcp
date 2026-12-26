@@ -1,10 +1,10 @@
 {
-  "repo": "dsh-fudan-elearning",
-  "module": "elearning_mcp",
+  "repo": "fudan-mcp",
+  "module": "fudan_mcp",
   "package": "alcor-elearning",
-  "binary": "elearning-mcp",
+  "binary": "fudan-mcp",
   "version": "1.0.17",
-  "sourceSha256": "4e963724f26cfee1d47c9b9cecc1f62aa7390bf76b915280469122a3f206689d",
+  "sourceSha256": "03f7b2cb5182b721e6482be6e8c8800741011933fdda1e412363b8e5fb539a5c",
   "dependencies": {
     "mcp": "1.30.0",
     "PyInstaller": "6.22.3",
@@ -12,5 +12,8 @@
     "certifi": "2026.10.23",
     "pypdf": "6.19.0"
   },
-  "sourceRevision": "9549c90bdaaea255c51511788a793319fb8d46a5"
+  "providers": [
+    "elearning_mcp"
+  ],
+  "sourceRevision": "d2bdaa9d8d31b5637aa2929924e233e24c38c45d"
 }
