@@ -506,7 +506,7 @@ def login(config, store, manual=False, cancel_event=None, progress_callback=None
         from playwright.sync_api import Error as PlaywrightError, sync_playwright
     except ImportError:
         if getattr(sys, "frozen", False):
-            raise SyncError("插件缺少内置登录组件，请重新安装 eLearning 插件。", code="browser_missing") from None
+            raise SyncError("插件缺少内置登录组件，请重新安装复旦校园助手。", code="browser_missing") from None
         raise SyncError("缺少 Playwright 登录组件，请在当前运行后端的 Python 环境执行 python -m pip install -r requirements.txt 后重启。") from None
     base = config["base_url"].rstrip("/")
     host = urllib.parse.urlparse(base).hostname
@@ -523,7 +523,7 @@ def login(config, store, manual=False, cancel_event=None, progress_callback=None
         except Exception as error:
             check_cancelled()
             if "Executable doesn't exist at " in str(error):
-                message = ("插件缺少内置登录浏览器，请重新安装 eLearning 插件。" if getattr(sys, "frozen", False)
+                message = ("插件缺少内置登录浏览器，请重新安装复旦校园助手。" if getattr(sys, "frozen", False)
                            else "缺少登录浏览器，请在当前 Python 环境执行 python -m playwright install chromium。")
                 raise SyncError(message, code="browser_missing") from None
             raise SyncError("无法启动登录浏览器，请检查系统的浏览器运行权限后重试。", code="browser_unavailable") from None

@@ -248,3 +248,15 @@ def test_inaccessible_notice_image_is_not_an_ocr_failure(school):
     body = result['source_items'][0]['payload']['body']
     assert '学校端图片不可访问' in body and '识别失败' not in body and '自动识别' not in body
     ocr.assert_not_called()
+
+
+def test_file_display_name_preserves_web_title_and_original_name(school):
+    service, canvas = school
+    canvas.rows['files'] = [
+        dict(id=1, filename='%E8%AF%BE.pptx', display_name='第2组.pptx'),
+        dict(id=2, filename='lecture.pdf'),
+    ]
+    first, second = service.list_files()['files']
+    assert first['filename'] == '%E8%AF%BE.pptx'
+    assert first['display_name'] == '第2组.pptx'
+    assert second['display_name'] == second['filename']

@@ -1,0 +1,165 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from fudan_mcp import academics as ac
+from elearning_mcp.errors import SyncError
+from fudan_mcp.server import create_server
+
+ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT = {"username": "synthetic-user", "password": "test-only-value"}
+
+
+class AcademicData(unittest.TestCase):
+    stats = {"平均绩点": "3.81", "总学分": "92.5", "专业排名": "2"}
+
+    def test_ties_are_rank_groups_not_rounded_gp_groups(self):
+        rows = [("1", "3.95"), ("2", "3.81"), ("2", "3.81"), ("4", "3.81")]
+        result = ac.ranking(self.stats, "共 4 人", rows)
+        self.assertEqual(result["tied_including_self"], 2)
+        self.assertEqual(result["last_tied_position"], 3)
+        self.assertEqual(len(result["nearby_groups"]), 3)
+        for bad in (rows[:3], rows[:3] + [("3", "3.77")], rows[:3] + [("4", "NaN")]):
+            with self.assertRaises(SyncError):
+                ac.ranking(self.stats, "共 4 人", bad)
+
+    def test_missing_points_not_zero_and_credits_not_rounded(self):
+        header = "课程代码 课程序号 课程名称 学分 培养方案课程模块 成绩 绩点".split()
+        rows = [["GE", "", "实践", "1", "", "P", "--"], ["CS", "", "测试", "1.5", "", "A-", "3.721"],
+                ["M", "", "测试二", "1", "", "F", "0"]]
+        summary = ["门数：", "3", "总学分：", "2.5", "平均绩点：", "2.23"]
+        result = ac.transcript(summary, [("测试学期", header, rows)])
+        self.assertEqual(result["graded_credits"], 2.5)
+        self.assertEqual(result["weighted_points"], 5.5815)
+        self.assertIsNone(result["courses"][0]["points"])
+        self.assertEqual(result["courses"][2]["points"], 0)
+        with self.assertRaises(SyncError):
+            ac.transcript(summary, [("测试", header, rows[:-1])])
+
+    def test_enrollments(self):
+        header = ["序号", "课程序号", "课程名称", "学分"]
+        self.assertEqual(ac.enrollments("第一学期", header, [["1", "SOFT", "测试", "0.5"]])["credits"], .5)
+        with self.assertRaises(SyncError):
+            ac.enrollments("第一学期", header[::-1], [])
+
+    def test_exams_and_timetable(self):
+        exams = ac.exams([["unfinished", ["课程（论文）", "2026-10-25 20:00", "-", "说明"]]])
+        self.assertEqual(exams["exams"][0]["status"], "unfinished")
+        self.assertEqual(ac.exams([])["exams"], [])
+        with self.assertRaises(SyncError):
+            ac.exams([["unknown", []]])
+        week = ac.timetable("春", [[7, 2, 2, "案例课"], [1, 1, 3, "实验课"]])
+        self.assertEqual(week["slots"][0]["last_period"], 3)
+        with self.assertRaises(SyncError):
+            ac.timetable("春", [[9, 2, 2, "案例课"]])
+
+    def test_progress_and_pnp(self):
+        groups = [["2+X方案整体修读情况", "150", "100.5", "否"], ["可选模块", "", "", ""]]
+        self.assertEqual(ac.degree_progress(groups)["groups"][0]["completed"], 100.5)
+        header = ["课程代码", "课程名称", "学分", "是否可以选择P/NP", "是否选择P/NP"]
+        rows = [["TEST", "案例", "2", "可以选择", "未选择"]]
+        self.assertFalse(ac.pnp_status("测试", header, rows)["courses"][0]["selected"])
+        rows[0][-1] = "未知"
+        with self.assertRaises(SyncError):
+            ac.pnp_status("测试", header, rows)
+
+    def test_session_reuse_and_password_rotation(self):
+        store = Mock(cli_env=None)
+        cfg = {**ac.DEFAULTS, **ACCOUNT, "enabled": True}
+        store.load_settings.return_value = cfg
+        session = ac.AcademicSession()
+        with patch("playwright.sync_api.sync_playwright") as pw, patch.object(ac, "_read", return_value={}):
+            context = pw.return_value.__enter__.return_value.chromium.launch.return_value.new_page.return_value.context
+            context.cookies.return_value = [{"domain": "fdjwgl.fudan.edu.cn"}, {"domain": "id.fudan.edu.cn"}]
+            ac.query(store, "list_exams", session=session)
+            self.assertNotIn(ACCOUNT["password"], str(session.owner))
+            ac.query(store, "list_exams", session=session)
+            context.add_cookies.assert_called_once_with([{"domain": "fdjwgl.fudan.edu.cn"}])
+            cfg["password"] = "new"
+            ac.query(store, "list_exams", session=session)
+            self.assertEqual(context.add_cookies.call_count, 1)
+            cfg["enabled"] = False
+            with self.assertRaises(ac.LoginRequired):
+                ac.query(store, "list_exams", session=session)
+            self.assertFalse(session.cookies)
+
+    def test_wrong_login_origin_never_receives_credentials(self):
+        page = Mock(url="https://id.fudan.edu.cn.invalid/")
+        with self.assertRaises(ac.LoginRequired):
+            ac._read(page, ("student", "test"), "get_transcript", None)
+        page.locator.return_value.fill.assert_not_called()
+
+    def test_revoke_while_reading(self):
+        store = Mock(cli_env=None)
+        cfg = {**ac.DEFAULTS, **ACCOUNT, "enabled": True}
+        store.load_settings.side_effect = [cfg, {**cfg, "enabled": False}]
+        with patch("playwright.sync_api.sync_playwright"), patch.object(ac, "_read", return_value={"secret": 1}):
+            with self.assertRaises(ac.LoginRequired):
+                ac.query(store, "get_transcript")
+
+
+class AcademicMCP(unittest.IsolatedAsyncioTestCase):
+    def test_no_implicit_grant(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for opts in ({}, {"hosted_connector": True}, {"cli_env": "unused", "legacy_dir": folder}):
+                with self.assertRaises(ValueError):
+                    create_server(folder, academic=True, **opts)
+
+    async def test_dsh_and_cli_stdio(self):
+        bootstrap = """
+from unittest.mock import patch
+from fudan_mcp.server import cli
+def read(store, name, cancel, session):
+    assert store.load_settings()['username'] == 'synthetic-user'
+    if name == 'get_transcript':
+        raise RuntimeError('test-only-value')
+    return {'source': name}
+with patch('fudan_mcp.academics.query', read):
+    cli()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "cli.env"
+            env.write_text("ELEARNING_USERNAME=synthetic-user\nELEARNING_PASSWORD=test-only-value\n")
+            for mode in ("dsh", "cli"):
+                args = ["--dsh-credentials"] if mode == "dsh" else ["--cli-env", str(env)]
+                params = StdioServerParameters(command=sys.executable, cwd=str(ROOT),
+                    args=["-B", "-c", bootstrap, "--data-dir", str(Path(tmp) / mode), "--academic", *args],
+                    env={"ALCOR_ELEARNING_CREDENTIAL": json.dumps(ACCOUNT)} if mode == "dsh" else {})
+                async with stdio_client(params) as pipes, ClientSession(*pipes) as client:
+                    self.assertEqual((await client.initialize()).serverInfo.name, "fudan-mcp")
+                    tools = {t.name:t for t in (await client.list_tools()).tools}
+                    self.assertIn("list_courses", tools)
+                    for name in ac.PAGES:
+                        self.assertTrue(tools[name].annotations.readOnlyHint)
+                        self.assertFalse(tools[name].inputSchema["additionalProperties"])
+                    tool = "get_academic_ranking"
+                    self.assertFalse((await client.call_tool(tool, {})).isError)
+                    self.assertTrue((await client.call_tool(tool, {"student_id": "other"})).isError)
+                    denied = await client.call_tool(tool, {}, meta={"resourceScope": {
+                        "userId": "local-default", "resources": [{"kind": "course", "id": "123"}]}})
+                    self.assertTrue(denied.isError)
+                    failure = await client.call_tool("get_transcript", {})
+                    self.assertTrue(failure.isError)
+                    self.assertNotIn("test-only-value", str(failure))
+
+    async def test_agent_read_only_profile_denies_unlisted_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "private.env"
+            env.write_text("ELEARNING_USERNAME=demo\nELEARNING_PASSWORD=example\n")
+            params = StdioServerParameters(command=sys.executable, cwd=str(ROOT),
+                args=["-B", "-m", "fudan_mcp", "--cli-env", str(env), "--data-dir", tmp,
+                      "--read-only", "--academic"])
+            async with stdio_client(params) as pipes, ClientSession(*pipes) as client:
+                await client.initialize()
+                tools = (await client.list_tools()).tools
+                self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
+                self.assertTrue(set(ac.PAGES).issubset({t.name for t in tools}))
+                self.assertTrue((await client.call_tool("delete_settings", {})).isError)
+                self.assertTrue((await client.call_tool("get_settings", {})).structuredContent["value"]["password_set"])

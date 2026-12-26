@@ -1,4 +1,4 @@
-"""Build this independent Server; no Stella business is bundled by Core."""
+"""Build the standalone fudan-mcp executable for DSH and other local clients."""
 
 import argparse
 import os
@@ -34,7 +34,7 @@ if __name__ == "__main__":
             "X utf8",
             "--onedir",
             "--name",
-            "elearning-mcp",
+            "fudan-mcp",
             "--distpath",
             str(args.dist_dir.resolve()),
             "--workpath",
@@ -67,7 +67,7 @@ if __name__ == "__main__":
 
     if sys.platform == "darwin":
         subprocess.run(["/usr/bin/swiftc", "-O", str(root / "elearning_mcp/ocr.swift"),
-                        "-o", str(args.dist_dir.resolve() / "elearning-mcp/course-ocr")], check=True)
+                        "-o", str(args.dist_dir.resolve() / "fudan-mcp/course-ocr")], check=True)
     elif os.name == "nt":
         from elearning_mcp.windows_ocr import compile_helper
-        compile_helper(args.dist_dir.resolve() / "elearning-mcp/course-ocr.exe")
+        compile_helper(args.dist_dir.resolve() / "fudan-mcp/course-ocr.exe")

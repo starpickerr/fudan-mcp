@@ -325,6 +325,7 @@ class ElearningService:
                 "next_offset": offset + len(page) if offset + len(page) < len(rows) else None,
                 "files": [{**({"modules": raw["modules"]} if by_module else {}), "course_id": str(course["id"]), "course_name": course.get("name", ""),
                            "file_id": str(raw["id"]), "filename": raw.get("filename") or raw.get("display_name") or "",
+                           "display_name": raw.get("display_name") or raw.get("filename") or "",
                            "size": raw.get("size"), "updated_at": raw.get("updated_at") or raw.get("modified_at"),
                            "page_url": f"{cfg['base_url'].rstrip('/')}/courses/{course['id']}/files/{raw['id']}"}
                           for course, raw in page], "errors": errors}

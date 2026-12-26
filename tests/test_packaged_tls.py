@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from elearning_mcp import server
+from fudan_mcp import server
 
 
 class PackagedTlsTest(unittest.TestCase):

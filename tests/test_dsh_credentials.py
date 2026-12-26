@@ -167,7 +167,8 @@ with patch.object(DshCredentialStore, 'from_raw', side_effect=expired_store), \\
                 env={'HOME': folder, 'STELLA_ELEARNING_CREDENTIAL': json.dumps(ACCOUNT), 'PYTHONDONTWRITEBYTECODE': '1'})
             async with stdio_client(parameters) as (read, write):
                 async with ClientSession(read, write) as session:
-                    await asyncio.wait_for(session.initialize(), timeout=10)
+                    info = await asyncio.wait_for(session.initialize(), timeout=10)
+                    self.assertEqual(info.serverInfo.name, 'fudan-mcp')
                     inventory = await session.list_tools()
                     self.assertEqual({tool.name for tool in inventory.tools}, {'list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment'})
                     for tool in inventory.tools:

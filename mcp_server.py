@@ -1,4 +1,4 @@
-"""Run the independent elearning MCP server over standard stdio."""
+"""Run the independent Fudan MCP server over standard stdio."""
 
 import os
 import ssl
@@ -6,7 +6,7 @@ import sys
 
 import certifi
 
-from elearning_mcp.server import cli
+from fudan_mcp.server import cli
 
 if __name__ == "__main__":
     if (

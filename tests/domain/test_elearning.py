@@ -659,7 +659,7 @@ def test_login_uses_playwright_default_for_automatic_and_interactive_login(confi
 @pytest.mark.parametrize('explicit_cache', [None, 'custom-test-cache'])
 def test_packaged_login_uses_adjacent_browsers_and_source_keeps_standard_cache(
         config_path, tmp_path, monkeypatch, frozen, explicit_cache):
-    monkeypatch.setattr(client, 'sys', Mock(wraps=sys, frozen=frozen, executable=str(tmp_path / 'app' / 'elearning-mcp')))
+    monkeypatch.setattr(client, 'sys', Mock(wraps=sys, frozen=frozen, executable=str(tmp_path / 'app' / 'fudan-mcp')))
     monkeypatch.setenv('STELLA_DATA_DIR', str(tmp_path / 'unrelated-profile'))
     if explicit_cache is None:
         monkeypatch.delenv('PLAYWRIGHT_BROWSERS_PATH', raising=False)
@@ -690,7 +690,7 @@ def test_deep_windows_browser_path_uses_process_scoped_external_junction(tmp_pat
     target.mkdir(parents=True)
     canary = target / 'keep'
     canary.write_bytes(b'keep')
-    executable = str(deep / 'elearning-mcp.exe')
+    executable = str(deep / 'fudan-mcp.exe')
     if os.name == 'nt':
         from _winapi import CreateJunction
         # DSH can supply a namespaced path. CreateJunction requires its target without this prefix.

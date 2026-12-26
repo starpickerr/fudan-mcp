@@ -23,5 +23,5 @@ class ServerVersionTest(unittest.IsolatedAsyncioTestCase):
             async with stdio_client(parameters) as (read, write):
                 async with ClientSession(read, write) as session:
                     result = await asyncio.wait_for(session.initialize(), timeout=10)
-        self.assertEqual(result.serverInfo.name, 'elearning')
+        self.assertEqual(result.serverInfo.name, 'fudan-mcp')
         self.assertEqual(result.serverInfo.version, expected)

@@ -59,8 +59,31 @@ def write_json(path, data):
 
 
 class ElearningStore:
-    def __init__(self, root):
+    def __init__(self, root, *, cli_env=None):
         self.root = Path(root)
+        self.cli_env = cli_env
+        if cli_env is not None:
+            with state_lock(self.root):
+                # Bind once. A deleted account must stay deleted across restarts.
+                if not self.settings_path.exists():
+                    username, _ = self._cli_account()
+                    write_json(self.settings_path, {**DEFAULTS, "enabled": True,
+                                                    "username": username, "cli_account": True})
+
+    def _cli_account(self):
+        from dotenv import dotenv_values
+        if self.cli_env is None:
+            raise ValueError("此账号需要 --cli-env 指定原 CLI 配置")
+        try:
+            with Path(self.cli_env).open(encoding="utf-8") as stream:
+                values = dotenv_values(stream=stream, interpolate=False)
+        except (OSError, UnicodeError):
+            raise ValueError("无法读取 CLI 账号配置") from None
+        username = (values.get("ELEARNING_USERNAME") or "").strip()
+        password = values.get("ELEARNING_PASSWORD")
+        if not username or not password:
+            raise ValueError("CLI 配置缺少账号或密码")
+        return username, password
 
     # ----- paths -------------------------------------------------------
     @property
@@ -163,7 +186,7 @@ class ElearningStore:
         return dict(merged)
 
     # ----- settings ----------------------------------------------------
-    def load_settings(self):
+    def _stored_settings(self):
         with state_lock(self.root):
             path = self.settings_path
             saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -171,6 +194,20 @@ class ElearningStore:
                 raise ValueError("eLearning 设置格式无效")
             saved.pop("file_sync_enabled", None)  # Retired business write switch; never gates downloads.
             return {**DEFAULTS, **saved}
+
+    def load_settings(self):
+        cfg = self._stored_settings()
+        if cfg.get("cli_account"):
+            username, password = self._cli_account()
+            if cfg["base_url"] != DEFAULTS["base_url"] or cfg["username"] != username:
+                raise ValueError("CLI 账号或学校地址与当前数据目录不匹配")
+            cfg["password"] = password
+        return cfg
+
+    def _save_config(self, cfg):
+        # Never persist a password read from the CLI, including on sync directory edits.
+        stored = {**cfg, "password": "", "token": ""} if cfg.get("cli_account") else cfg
+        write_json(self.settings_path, stored)
 
     def public_settings(self, config=None):
         cfg = config if config is not None else self.load_settings()
@@ -206,7 +243,10 @@ class ElearningStore:
         ):
             raise ValueError("课程必须是非空课程 ID 或课程名称的列表")
         cfg["courses"] = list(dict.fromkeys(value.strip() for value in cfg["courses"]))
-        if account_id(cfg) != account_id(old):
+        if account_id(cfg) != account_id(old) or (cfg.get("cli_account") and any(
+            payload.get(key) and payload[key] != PASSWORD_MASK for key in ("password", "token")
+        )):
+            cfg.pop("cli_account", None)
             cfg["password"] = cfg["token"] = ""
         if "file_sync_root" in payload:
             cfg["file_sync_root"] = self._directory(cfg["file_sync_root"])
@@ -226,7 +266,7 @@ class ElearningStore:
         with state_lock(self.root):
             previous = self.load_settings()
             cfg = self.resolve_settings(payload)
-            write_json(self.settings_path, cfg)
+            self._save_config(cfg)
             if account_id(previous) != account_id(cfg):
                 self.course_options_path(previous).unlink(missing_ok=True)
             if previous.get("file_sync_root") != cfg["file_sync_root"]:
@@ -256,14 +296,14 @@ class ElearningStore:
             cfg = self.load_settings()
             previous = cfg["file_sync_root"]
             cfg["file_sync_root"] = root
-            write_json(self.settings_path, cfg)
+            self._save_config(cfg)
             if previous != root:
                 self._record_directory_change(root)
             return self.public_settings(cfg)
 
     def delete_settings(self):
         with state_lock(self.root):
-            cfg = self.load_settings()
+            cfg = self._stored_settings()
             self.session_path(cfg).unlink(missing_ok=True)
             self.course_options_path(cfg).unlink(missing_ok=True)
             write_json(self.settings_path, DEFAULTS)

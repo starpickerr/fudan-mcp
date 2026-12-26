@@ -1,3 +1,3 @@
-"""Self-contained eLearning domain for Stella-Plugins (no host agent.* imports)."""
+"""eLearning provider and compatibility imports for fudan-mcp."""
 
-__version__ = '1.0.17'
+from fudan_mcp import __version__ as __version__
