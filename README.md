@@ -1,14 +1,16 @@
-# dsh-fudan-elearning
+# fudan-mcp
 
-**DSH 插件** · 复旦 eLearning也可作为原生 DSH 插件独立安装，安装与开发说明见 [plugin/README.md](plugin/README.md)。
+[发展计划](ROADMAP.md) · [接入指南](MCP.md) · [GitHub](https://github.com/starpickerr/fudan-mcp)
 
-复旦 eLearning 自动化助手，提供本地命令行程序和独立的 stdio MCP 服务。CLI 支持课程、作业、公告及文件整理；MCP 提供课程查询与文件同步。访问范围由学校账号权限决定。
+`fudan-mcp` 是独立的复旦校园服务核心。DSH、Codex、Claude Code 等客户端可以分别接入。教务提供个人课程、周课表、考试、成绩、专业排名、P/NP 和培养方案进度。eLearning 提供作业、公告、评分和课件。访问范围由学校账号和客户端授权共同决定。
 
-MCP 的安装、账号配置、工具和运行方式见 [MCP.md](MCP.md)。CLI 与 MCP 使用各自的数据配置：CLI 的 `.env` 不会自动提供给 MCP。服务能力简介保存在 `elearning_mcp/capability.json`，随包分发。
+- **独立 MCP**　使用 `fudan-mcp` 命令。通过 `--cli-env` 指定已有的复旦账号，`--academic` 启用教务，`--read-only` 仅开放读取工具。详见 [MCP 接入指南](MCP.md)。
+- **DSH 插件「复旦校园助手」**　当前安装渠道为 `@starpickerr/dsh-fudan-elearning`。本分支在学校连接设置中单独授权教务。下一个大版本计划迁移到 `@starpickerr/dsh-fudan`。请按[当前安装说明](plugin/README.md)操作，发布前无需更换包名。
+- **原课程命令行**　保留 `python main.py` 的 eLearning 课程、作业、公告及文件整理功能，以及 `elearning-mcp` 兼容命令。独立服务默认不读取 CLI 的登录文件。
 
 ## DSH 凭据模式
 
-服务支持由兼容宿主启动的 `--dsh-credentials` 模式。宿主负责凭据输入和连接管理，服务开放 `list_courses`、`fetch`、`list_files`、`download_file`、`get_assignment` 和 `submit_assignment`；此模式不能与 `--hosted-connector` 或 `--legacy-dir` 混用。它不读取旧配置中的密码、Token 或 session 文件，登录 Cookie 保存在进程内存中。账号替换、删除和重启需要由宿主重建连接。此仓库提供服务端模式，宿主插件的安装和兼容性需按所用发行版另行核实。
+服务支持由兼容宿主启动的 `--dsh-credentials` 模式。宿主负责凭据输入和连接管理，服务开放 `list_courses`、`fetch`、`list_files`、`read_file`、`download_file`、`get_assignment` 和 `submit_assignment`。加上 `--academic` 可启用七项只读教务查询。此模式不能与 `--hosted-connector` 或 `--legacy-dir` 混用。它不读取旧配置中的密码、Token 或 session 文件，登录 Cookie 保存在进程内存中。账号替换、删除和重启需要由宿主重建连接。此仓库提供服务端模式，宿主插件的安装和兼容性需按所用发行版另行核实。
 
 ## 文件下载与作业提交
 

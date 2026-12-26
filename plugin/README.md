@@ -1,6 +1,10 @@
-# 复旦 eLearning
+# 复旦校园助手
 
-在 DSH「添加插件」输入 `@starpickerr/dsh-fudan-elearning`，适配 DSH Desktop 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.2、Apple 芯片的 Mac 和 Windows x64。已有 `@alcor/elearning` 的用户请保留原 Profile，先停用旧包，再添加新包。
+复旦校园助手是 [fudan-mcp](https://github.com/starpickerr/fudan-mcp) 的 DSH 原生客户端。新版本在学校连接设置提供「本次连接允许教务查询」，复用已保存的复旦统一身份认证账号。教务可查本人课表、课程、考试、成绩、专业排名、P/NP 和培养方案进度。关闭后即撤销，重启或切换账号需重新开启。
+
+在 DSH「添加插件」输入 `@starpickerr/dsh-fudan-elearning`。教务功能需要包含本次改动的版本。构建目标为 Apple 芯片的 Mac 和 Windows x64，宿主目标为 DSH Desktop 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.2。各平台实测范围以发行说明为准。已有 `@alcor/elearning` 的用户请保留原 Profile，先停用旧包，再添加新包。
+
+下一大版本计划采用 `@starpickerr/dsh-fudan`。当前继续使用原安装渠道，保留已有配置和凭据。同一 Profile 只能启用一个版本。正式迁移步骤以对应版本的发行说明为准。
 
 在插件设置中保存学校账号并检查连接。登录在后台完成，无需安装浏览器或更改默认浏览器。可在对话中查询课程、公告、作业和成绩、下载课程文件；提交文件作业需通过 DSH 授权。启用 Alcor 时，简报可使用同一个连接。
 

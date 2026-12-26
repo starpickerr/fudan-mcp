@@ -1,10 +1,8 @@
-# 复旦 eLearning DSH 插件
+# 复旦校园助手 · DSH 开发与安装
 
-独立安装包为 `@starpickerr/dsh-fudan-elearning`，适配官方 DSH Desktop 0.2.2-rc.5、0.3.0-rc.1 和 0.3.0-rc.2，支持 Windows x64 和 Apple 芯片的 Mac。在 DSH 的插件设置保存学工号和密码、检查连接。在对话里查询课程、公告、成绩和作业，并通过宿主权限管理下载与文件型作业提交。
+当前安装渠道为 `@starpickerr/dsh-fudan-elearning`。支持范围和配置见[安装说明](README.md)。下一大版本的新包 `@starpickerr/dsh-fudan` 尚未发布，迁移条件见[正式发布计划](../ROADMAP.md#下一次正式发布计划)。
 
-凭据仅由 DSH 凭据服务管理，连接设置只供本机账号使用。模型工具通过 DSH 工具权限启用或限制。启用 Alcor 时可在简报中使用同一已配置来源，现有配置和已选范围沿用原来的连接身份。
-
-公共包上线后，在 DSH「添加插件」输入 `@starpickerr/dsh-fudan-elearning`。包管理器会按系统选择组件，不需手动下载对应归档。已安装旧包 `@alcor/elearning` 时，在同一 Profile 先停用旧包再添加新包；不要同时启用两者。新包沿用原业务目录和凭据键，不是旧包详情中的直接更新。
+DSH 管理本机复旦统一身份认证账号。插件使用原凭据键与业务目录，沿用已选课程范围和简报来源。教务查询需要本人在当前连接中开启。同一个 Profile 不同时启用新旧包。
 
 独立 MCP 服务的用法见本仓根 README。构建插件时将 Alcor 产品仓克隆到相邻的 `dsh-alcor-secretary/` 目录，或将 `ALCOR_SOURCE` 指向 Alcor 检出目录。使用 Python 3.12 的 Conda 环境或本仓 `.venv`，从本仓根目录运行：
 
