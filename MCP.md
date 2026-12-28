@@ -21,6 +21,12 @@ codex mcp add fudan-mcp -- fudan-mcp --data-dir "$HOME/.local/share/fudan-mcp/ac
 
 业务 Cookie 是敏感数据，保存在数据目录下的私有会话文件中。请限制目录和备份的访问权限。页面不提供读取密码、Cookie 或导入其他浏览器会话的入口。账号管理与查询分开，简报只使用查询工具。
 
+## 服务图标
+
+初始化响应的 `serverInfo.icons` 提供一个 128 × 128 的 PNG 数据 URI，客户端无需联网取图。图标随 Python 包和独立可执行程序分发；不支持图标的客户端可继续使用原有工具。
+
+[校徽](fudan_mcp/emblem.png)取自复旦大学[标识下载页](https://www.fudan.edu.cn/fdbsxz/list.htm)的[校徽、校名及其组合](https://www.fudan.edu.cn/_upload/article/files/bf/08/728cadcb4c309a684ce1ea34a913/15ef31ee-d680-4ca7-908f-62d2fbc55559.rar)。选用 `01校徽原稿.png` 左上角的蓝色圆形校徽，等比缩小，徽内以白色衬底，外角透明。校徽权利归复旦大学所有，仅用于识别本服务所连接的学校。使用校徽不代表校方对本项目的背书。
+
 ## 安装与启动
 
 在仓库目录执行：

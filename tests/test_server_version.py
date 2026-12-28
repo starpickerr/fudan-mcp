@@ -1,5 +1,7 @@
 """The wire version identifies this service distribution, not its MCP SDK."""
 import asyncio
+from base64 import b64decode
+from hashlib import sha256
 from pathlib import Path
 import sys
 import tempfile
@@ -25,3 +27,11 @@ class ServerVersionTest(unittest.IsolatedAsyncioTestCase):
                     result = await asyncio.wait_for(session.initialize(), timeout=10)
         self.assertEqual(result.serverInfo.name, 'fudan-mcp')
         self.assertEqual(result.serverInfo.version, expected)
+        (icon,) = result.serverInfo.icons
+        self.assertEqual(icon.mimeType, "image/png")
+        self.assertEqual(icon.sizes, ["128x128"])
+        header, encoded = icon.src.split(",", 1)
+        self.assertEqual(header, "data:image/png;base64")
+        png = b64decode(encoded, validate=True)
+        self.assertEqual(png, (root / "fudan_mcp/emblem.png").read_bytes())
+        self.assertEqual(sha256(png).hexdigest(), "21906b70816b9e83808caed54c13ccf75dc79f72b6d11de1ed9e0cf17e56b0e6")

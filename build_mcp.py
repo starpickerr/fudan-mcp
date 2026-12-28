@@ -50,6 +50,8 @@ if __name__ == "__main__":
             "--copy-metadata",
             "pypdf",
             "--collect-data",
+            "fudan_mcp",
+            "--collect-data",
             "elearning_mcp",
             *windows_imports,
             "--exclude-module",

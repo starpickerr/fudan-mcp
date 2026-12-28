@@ -20,14 +20,15 @@ if (!['darwin-arm64', 'win32-x64'].includes(target)) {
 const files = ['mcp_server.py', 'pyproject.toml']
 for (const dir of [source.module, ...source.providers]) {
   for (const name of await readdir(join(repo, dir))) {
-    if (/\.(py|json|sql|swift|cs)$/.test(name)) files.push(dir + '/' + name)
+    if (/\.(py|json|sql|swift|cs|html|png)$/.test(name)) files.push(dir + '/' + name)
   }
 }
 files.sort()
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 const identity = (await Promise.all(files.map(async name => {
-  const content = await readFile(join(repo, name), 'utf8')
-  return name + '\0' + sha256(content.replace(/\r\n/g, '\n')) + '\n'
+  const content = await readFile(join(repo, name))
+  const bytes = name.endsWith('.png') ? content : content.toString('utf8').replace(/\r\n/g, '\n')
+  return name + '\0' + sha256(bytes) + '\n'
 }))).join('')
 if (sha256(identity) !== source.sourceSha256) throw new Error('The service sources differ from plugin/source-lock.json.')
 const executable = process.platform === 'win32' ? 'python.exe' : 'python'
