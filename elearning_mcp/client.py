@@ -171,7 +171,8 @@ class Canvas:
         self.progress_callback = progress_callback
         self.opener_factory, self.context_setup, self.login_config = opener_factory, context_setup, login_config
         # Verification during browser login must never trigger another browser login.
-        self.auto_login = auto_login and cookies is None
+        self.auto_login = auto_login and cookies is None and (
+            not config.get("session_id") or bool(config.get("password")))
         # Explicit browser cookies must be verified independently of any configured Token.
         self.token = "" if cookies is not None else config.get("token", "")
         try:

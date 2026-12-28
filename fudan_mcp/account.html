@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>复旦账号</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7fa;--paper:white;--ink:#1d2433;--muted:#636d7f;--line:#e2e6ed;--blue:#305ec2;--tint:#ebf1ff;--green:#087c61;--red:#bc373e}
+@media(prefers-color-scheme:dark){:root{--bg:#17181a;--paper:#222428;--ink:#f3f5fb;--muted:#b1b9ca;--line:#393d45;--blue:#94b6ff;--tint:#233556;--green:#69d8b5;--red:#ff9696}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:492px;margin:clamp(20px,9vh,100px) auto;padding:0 16px}
+header,.row,.actions,nav,.check{display:flex;align-items:center;gap:10px}
+header{margin:0 0 22px;gap:14px}
+svg{color:var(--blue);background:var(--tint);padding:9px;width:46px;height:46px;border-radius:14px}
+h1{font-size:24px;margin:0;letter-spacing:.02em}
+section,dialog{border:1px solid var(--line);background:var(--paper);border-radius:18px;padding:24px;box-shadow:0 5px 24px #17295605;color:inherit}
+.row{justify-content:space-between;min-height:50px}
+.row+.row{border-top:1px solid var(--line)}
+.actions{margin-top:20px;flex-wrap:wrap}
+.actions button{flex:1;white-space:nowrap}
+button,input{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:9px 12px;min-height:42px}
+button{cursor:pointer;font-weight:500}
+button:hover{background:var(--bg)}
+button:disabled{cursor:wait;opacity:.6}
+button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.primary{background:#305ec2;color:white;border-color:transparent}
+.primary:hover{background:#234eae}
+nav{gap:0;margin:0 0 22px;border-bottom:1px solid var(--line)}
+nav button,.link{border:0;border-radius:0;padding:8px 4px;color:var(--muted);background:none}
+nav button{margin-right:20px;border-bottom:2px solid transparent}
+nav button[aria-pressed=true]{color:var(--blue);border-color:var(--blue)}
+input:not([type=checkbox]){display:block;width:100%;margin:6px 0 16px}
+input[type=checkbox]{margin:0;min-height:0;width:17px;height:17px;accent-color:var(--blue)}
+.check{margin-bottom:20px}
+form button,#browser button{width:100%}
+p,.status,#note{color:var(--muted);font-size:14px}
+.status::before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;background:currentColor;margin:0 7px 2px}
+[data-state=ok]{color:var(--green)}
+[data-state=failed],[data-state=expired],.danger,#note[data-error=true]{color:var(--red)}
+#account{font-size:21px;font-weight:600}
+#method{margin:3px 0 14px}
+#note{margin:14px 0;text-align:center}
+dialog{max-width:min(360px,92vw)}
+dialog::backdrop{background:#13182355}
+@media(max-width:420px){section{padding:18px}nav button{margin-right:12px}}
+</style>
+<main>
+<header>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6m4-2v7"/></svg>
+<h1>复旦账号</h1>
+</header>
+<section id="summary" hidden>
+<div id="account"></div><p id="method"></p>
+<div class="row">eLearning <span class="status" id="canvas"></span></div>
+<div class="row">教务系统 <span class="status" id="academic"></span></div>
+<div class="actions"><button id="check" class="primary">测试连接</button><button id="change">重新登录或换号</button></div>
+<div class="row"><button class="link danger" id="logout">退出登录</button></div>
+</section>
+<section id="entry" hidden>
+<nav aria-label="登录方式"><button id="passwordTab" aria-pressed="true">账号密码登录</button><button id="manualTab" aria-pressed="false">浏览器登录</button></nav>
+<form autocomplete="off">
+<label>学工号<input id="username" required maxlength="160" autocapitalize="off" spellcheck="false"></label>
+<label>密码<input id="password" type="password" autocomplete="off" required maxlength="4096"></label>
+<label class="check"><input id="remember" type="checkbox">记住密码</label>
+<button class="primary" type="submit">登录</button>
+</form>
+<div id="browser" hidden>
+<p>在复旦统一身份认证页面完成登录。仅在本机保存会话，过期后需重新登录。</p>
+<button id="manual" class="primary">打开复旦统一身份认证</button>
+</div>
+<button id="cancel" class="link">取消</button>
+</section>
+<div id="note" role="status" aria-live="polite">正在读取登录状态…</div>
+<dialog aria-labelledby="title">
+<strong id="title">退出复旦账号？</strong>
+<p id="confirmText"></p>
+<div class="actions"><button id="back">取消</button><button id="confirm" class="danger">退出登录</button></div>
+</dialog>
+</main>
+<script>
+const el=id=>document.getElementById(id), form=document.querySelector('form'), dialog=document.querySelector('dialog')
+let state, busy=false
+function note(text,error=false){el('note').textContent=text;el('note').dataset.error=error}
+function tab(manual){
+  el('password').value=''
+  form.hidden=manual
+  el('browser').hidden=!manual
+  el('passwordTab').ariaPressed=String(!manual)
+  el('manualTab').ariaPressed=String(manual)
+  note('')
+}
+function render(edit=false){
+  const summary=state.user&&!edit
+  el('summary').hidden=!summary
+  el('entry').hidden=!!summary
+  el('cancel').hidden=!state.user
+  el('remember').parentElement.hidden=!state.canRemember
+  form.reset()
+  tab(false)
+  if(!summary)return
+  el('account').textContent=state.user
+  el('method').textContent=state.legacy?'已配置自动登录':state.saved?'已记住密码':'仅保存登录会话'
+  for(const key of ['canvas','academic']){
+    const value=state[key]
+    el(key).dataset.state=value
+    el(key).textContent=({ok:'已连接',expired:'登录已过期',failed:'连接失败'})[value]||(value?'已保存会话':'待验证')
+  }
+}
+async function send(op,payload={}){
+  if(busy)return
+  busy=true
+  const controls=document.querySelectorAll('button,input')
+  controls.forEach(c=>c.disabled=true)
+  note(({check:'正在测试连接…',manual:'请在新窗口完成学校认证…',login:'正在验证账号…',logout:'正在退出…'})[op]||'正在读取登录状态…')
+  try{
+    const reply=await window.accountAction({op,...payload})
+    if(reply.error){note(reply.error,true);return}
+    state=reply
+    render()
+  }catch{note('连接中断，请重新打开复旦账号页面。',true)}
+  finally{busy=false;controls.forEach(c=>c.disabled=false);if(!el('entry').hidden&&!form.hidden)el('username').focus()}
+}
+el('passwordTab').onclick=()=>tab(false)
+el('manualTab').onclick=()=>tab(true)
+el('manual').onclick=()=>send('manual')
+form.onsubmit=e=>{
+  e.preventDefault()
+  const password=el('password').value
+  el('password').value=''
+  send('login',{username:el('username').value,password,remember:el('remember').checked})
+}
+el('change').onclick=()=>{render(true);el('username').focus()}
+el('cancel').onclick=()=>render()
+el('check').onclick=()=>send('check')
+el('logout').onclick=()=>{
+  el('confirmText').textContent=state.legacy?'将清除本机登录会话并停用自动登录。原有凭证文件会保留。':'将清除本机登录会话和此页面记住的密码。'
+  dialog.showModal()
+}
+el('back').onclick=()=>dialog.close()
+el('confirm').onclick=()=>{dialog.close();send('logout')}
+send('status')
+</script>
+</html>
