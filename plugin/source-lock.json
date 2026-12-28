@@ -4,7 +4,7 @@
   "package": "alcor-elearning",
   "binary": "fudan-mcp",
   "version": "1.0.17",
-  "sourceSha256": "8fd9e6409cce48e8c6db8d5fb8d8d48c719134946d1db0a5e425fa5619b39787",
+  "sourceSha256": "cd5bf3bc21486b2710e7b6eec71edaccc80e01427750b5d94dab9385217c7cb5",
   "dependencies": {
     "mcp": "1.30.0",
     "PyInstaller": "6.22.3",
@@ -15,5 +15,5 @@
   "providers": [
     "elearning_mcp"
   ],
-  "sourceRevision": "c55b5835348cee6fc4338e3324e68a145b20bb3c"
+  "sourceRevision": "8ceb4363097aa823b23faccf6a8f1c22e9a3189e"
 }
