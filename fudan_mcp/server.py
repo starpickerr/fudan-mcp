@@ -18,7 +18,7 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations, Reques
 from . import __version__, academics
 from elearning_mcp.client import bundled_browser_environment
 from elearning_mcp.service import ElearningService
-from elearning_mcp.errors import DownloadSizeMismatch
+from elearning_mcp.errors import DownloadSizeMismatch, LoginRequired
 
 
 class HostedRequest(Request):
@@ -26,6 +26,7 @@ class HostedRequest(Request):
 
 
 DESCRIPTIONS = {
+    "open_account_settings": "在本机打开复旦账号管理页，用于登录、测试连接、切换或退出。仅在用户要求时打开。不要在对话中索要账号或密码。",
     "list_exams": "教务考试信息。本人考试和论文截止时间、地点、考核方式及提醒，按学校标注区分已结束和未结束。",
     "get_weekly_schedule": "本人默认学期全部周次的课表。星期一为 1，星期日为 7。核对 detail 中的周次、单双周、教师和教室。",
     "get_pnp_status": "只读查看本人本学期各课 P/NP 是否已选择，课程可选标记不代表现在可以修改。",
@@ -46,7 +47,7 @@ DESCRIPTIONS = {
     "fetch_messages": "只读获取指定邮箱的邮件及建议游标；消费成功后才能提交游标，不自动标为已读。",
 }
 
-TOOL_TITLES = {'list_exams': '查询考试安排', 'get_weekly_schedule': '查询周课表',
+TOOL_TITLES = {'open_account_settings': '打开复旦账号管理', 'list_exams': '查询考试安排', 'get_weekly_schedule': '查询周课表',
                'get_pnp_status': '核对 P/NP 记录', 'get_degree_progress': '查询培养方案完成情况',
                'get_academic_ranking': '查询专业绩点排名', 'get_transcript': '查询教务成绩单',
                'list_enrollments': '查询本学期课程和学分', 'fetch': '获取课程数据', 'list_courses': '查询课程',
@@ -86,9 +87,11 @@ def parameter_schema(name):
     )
 
 
-def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_connector=False, dsh_credentials=False, cli_env=None, academic=False, read_only=False):
-    if academic and (hosted_connector or legacy_dir or not (dsh_credentials or cli_env)):
-        raise ValueError("教务只读查询需要独立 CLI 账号或 DSH 凭据")
+def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_connector=False, dsh_credentials=False, cli_env=None, academic=False, read_only=False, local_account=False):
+    if local_account and (cli_env or dsh_credentials or hosted_connector or legacy_dir or not academic):
+        raise ValueError("--local-account 只能与独立教务服务一起使用")
+    if academic and (hosted_connector or legacy_dir or not (dsh_credentials or cli_env or local_account)):
+        raise ValueError("教务只读查询需要本机账号、CLI 账号或 DSH 凭据")
     if cli_env is not None and (dsh_credentials or hosted_connector or legacy_dir):
         raise ValueError("独立 CLI 账号不能与宿主凭据、托管模式或数据导入混用")
     if dsh_credentials:
@@ -104,7 +107,15 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
         methods = {name: methods[name] for name in ('list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment')}
         methods['list_courses']['params'] = ['catalog']
     store = None
-    if cli_env is not None:
+    managed = academic and not dsh_credentials
+    window = None
+    if managed:
+        from .accounts import CampusStore
+        # Only the local account window can forget saved credentials in this mode.
+        methods.pop("delete_settings")
+        store = CampusStore(data_dir, cli_env=cli_env)
+        methods["open_account_settings"] = {"params": [], "read_only": False, "destructive": False}
+    elif cli_env is not None:
         from elearning_mcp.store import ElearningStore
         store = ElearningStore(data_dir, cli_env=cli_env)
     if dsh_credentials:
@@ -130,7 +141,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
                     "properties": {
                         key: parameter_schema(key) for key in spec["params"]
                     },
-                    "required": [] if name in academics.PAGES else [
+                    "required": [] if name in academics.PAGES or name == "open_account_settings" else [
                         key
                         for key, value in inspect.signature(
                             getattr(ElearningService, name)
@@ -184,6 +195,18 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
             ):
                 raise PermissionError("Invalid request resource scope")
             resources = scope["resources"]
+        if name == "open_account_settings":
+            nonlocal window
+            if resources is not None and {"kind": "user", "id": user_id} not in resources:
+                raise PermissionError("账号管理需要本人权限")
+            if window and not window.done():
+                return {"value": "复旦账号页面已打开。"}
+            from .portal import run
+            ready = asyncio.get_running_loop().create_future()
+            window = asyncio.create_task(run(store, ready))
+            if not await ready:
+                raise RuntimeError("无法打开账号页面，请检查浏览器安装。")
+            return {"value": "已打开复旦账号页面，请在本机窗口操作。"}
         cancel = threading.Event()
 
         def invoke():
@@ -199,7 +222,12 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
                 authorized_resources=resources,
                 store=store,
             )
+            previous = store._stored_settings() if managed else None
+            if managed and not previous.get("username") and name not in ("get_settings", "get_cursors"):
+                raise LoginRequired("尚未登录。")
             value = getattr(service, name)(**arguments)
+            if managed and name not in ("save_settings", "delete_settings"):
+                store.check_current(previous)
             if academic and name in ("save_settings", "delete_settings"):
                 with academic_session.lock:
                     academic_session.clear()
@@ -215,7 +243,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
             )
         except Exception as error:
             cancel.set()
-            if not dsh_credentials and cli_env is None:
+            if not dsh_credentials and cli_env is None and not managed:
                 raise
             # Only fixed categories cross the process boundary, never raw browser errors or SSO URLs.
             messages = {
@@ -224,6 +252,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
                 'academic_unavailable': '无法打开教务页面，请检查网络、学校服务及 Chromium。',
                 'read_failed': '无法解析文件或识别图片，请打开原件查看。',
                 'unsupported_read': '只支持 32 MB 以内的 PDF、PPTX、DOCX、文本或 8 MB 以内的 PNG、JPEG。',
+                'vault_error': '请检查系统密码库访问权限。',
                 'login_required': '学校登录状态无效，请重新登录。',
                 'browser_unavailable': '无法启动登录浏览器，请检查系统的浏览器运行权限后重试。',
                 'browser_missing': '插件缺少内置登录浏览器，请重新安装复旦校园助手。',
@@ -263,6 +292,8 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
             if code not in messages:
                 code = 'query_failed'
             message = messages[code]
+            if managed and not read_only and code == "login_required":
+                message = "请打开复旦账号管理完成登录。"
             if isinstance(error, DownloadSizeMismatch):
                 message += f' 学校标注 {error.expected_size} 字节，实际接收 {error.actual_size} 字节。'
             return CallToolResult(isError=True, content=[TextContent(type='text', text=json.dumps(
@@ -284,8 +315,17 @@ async def main():
     parser.add_argument('--cli-env', type=Path, help='独立服务复用本机 CLI .env 账号，首次使用请指定空数据目录')
     parser.add_argument('--academic', action='store_true', help='同时启用复旦教务只读工具，仅查询本人')
     parser.add_argument('--read-only', action='store_true', help='仅注册并执行只读查询，禁用管理、文件写入及作业提交')
+    parser.add_argument('--local-account', action='store_true', help='使用本机账号管理页配置复旦账号')
+    parser.add_argument('--account', action='store_true', help='直接打开本机账号管理页')
     args = parser.parse_args()
-    server = create_server(args.data_dir, args.legacy_dir, args.user_id, hosted_connector=args.hosted_connector, dsh_credentials=args.dsh_credentials, cli_env=args.cli_env, academic=args.academic, read_only=args.read_only)
+    if args.account:
+        if args.hosted_connector or args.dsh_credentials or args.legacy_dir or args.read_only:
+            parser.error("账号页面仅支持独立可管理模式")
+        from .accounts import CampusStore
+        from .portal import run
+        await run(CampusStore(args.data_dir.expanduser().resolve(), cli_env=args.cli_env))
+        return
+    server = create_server(args.data_dir, args.legacy_dir, args.user_id, hosted_connector=args.hosted_connector, dsh_credentials=args.dsh_credentials, cli_env=args.cli_env, academic=args.academic, read_only=args.read_only, local_account=args.local_account)
     with bundled_browser_environment():
         # Reuse the process streams. A second TextIOWrapper closes their buffers
         # before the frozen bootloader performs its final flush.

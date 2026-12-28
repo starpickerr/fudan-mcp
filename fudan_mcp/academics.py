@@ -189,12 +189,12 @@ def extract(page, tool):
 
 def _credentials(store):
     cfg = store.load_settings()
-    if store.cli_env is not None and not cfg.get("cli_account"):
+    if store.cli_env is not None and not (cfg.get("cli_account") or cfg.get("session_id")):
         raise LoginRequired("请重新绑定 CLI 账号")
     if not (cfg.get("enabled") and cfg.get("base_url") == DEFAULTS["base_url"]
-            and cfg.get("username") and cfg.get("password")):
+            and cfg.get("username") and (cfg.get("password") or cfg.get("session_id"))):
         raise LoginRequired("需先绑定复旦账号")
-    return cfg["username"], cfg["password"]
+    return cfg
 
 
 def _check_cancel(event):
@@ -202,24 +202,30 @@ def _check_cancel(event):
         raise SyncCancelled("教务查询已取消")
 
 
+def submit_login(page, login, cancel=None):
+    page.locator("#login-username").wait_for()
+    page.wait_for_load_state("load")
+    if not page.url.startswith(SSO + "/"):
+        raise LoginRequired("未进入复旦统一认证")
+    _check_cancel(cancel)
+    page.locator("#login-username").fill(login[0])
+    if not page.url.startswith(SSO + "/"):
+        raise LoginRequired("复旦登录页已变化")
+    page.locator("#login-password").fill(login[1])
+    _check_cancel(cancel)
+    if not page.url.startswith(SSO + "/"):
+        raise LoginRequired("复旦登录页已变化")
+    page.get_by_role("button", name=re.compile(r"^\s*(登录|Sign in|Log in|Login)\s*$", re.I)).click()
+
+
 def _read(page, login, tool, cancel):
     path, selector = PAGES[tool]
     page.set_default_timeout(12000)
     page.goto(PORTAL + path, wait_until="domcontentloaded")
     if not page.url.startswith(PORTAL + "/"):
-        page.locator("#login-username").wait_for()
-        page.wait_for_load_state("load")
-        if not page.url.startswith(SSO + "/"):
-            raise LoginRequired("未进入复旦统一认证")
-        _check_cancel(cancel)
-        page.locator("#login-username").fill(login[0])
-        if not page.url.startswith(SSO + "/"):
-            raise LoginRequired("复旦登录页已变化")
-        page.locator("#login-password").fill(login[1])
-        _check_cancel(cancel)
-        if not page.url.startswith(SSO + "/"):
-            raise LoginRequired("复旦登录页已变化")
-        page.get_by_role("button", name=re.compile(r"^\s*(登录|Sign in|Log in|Login)\s*$", re.I)).click()
+        if not login[1]:
+            raise LoginRequired("教务登录已过期。")
+        submit_login(page, login, cancel)
         page.wait_for_url(PORTAL + "/**", wait_until="domcontentloaded", timeout=18000)
         _check_cancel(cancel)
         # The SSO landing page is normally /student/home. Only follow the student's own menu path.
@@ -251,12 +257,13 @@ def query(store, tool, cancel=None, session=None):
     with session.lock:
         _check_cancel(cancel)
         try:
-            login = _credentials(store)
+            cfg = _credentials(store)
+            login = cfg["username"], cfg["password"]
         except Exception:
             session.clear()
             raise
         # No second retained copy of a CLI password. A rotation also invalidates the session.
-        identity = login[0], hmac.digest(session.key, login[1].encode(), "sha256")
+        identity = login[0], cfg.get("session_id"), hmac.digest(session.key, login[1].encode(), "sha256")
         if session.owner != identity:
             session.clear()
         options = {"headless": True, "chromium_sandbox": True}
@@ -265,8 +272,11 @@ def query(store, tool, cancel=None, session=None):
                 browser = pw.chromium.launch(**options)
                 try:
                     page = browser.new_page(accept_downloads=False)
-                    if session.cookies:
-                        page.context.add_cookies(session.cookies)
+                    saved = session.cookies
+                    if cfg.get("session_id"):
+                        saved = store.load_session(cfg).get("academic", [])
+                    if saved:
+                        page.context.add_cookies(saved)
                     result = _read(page, login, tool, cancel)
                     cookies = [c for c in page.context.cookies([PORTAL + "/student/"])
                                if c["domain"] == urlsplit(PORTAL).hostname]
@@ -280,7 +290,11 @@ def query(store, tool, cancel=None, session=None):
             raise SyncError("教务页面不可用", code="academic_unavailable") from None
         session.clear()
         _check_cancel(cancel)
-        if _credentials(store) != login:
+        current = _credentials(store)
+        if (current["username"], current["password"]) != login or current.get("session_id") != cfg.get("session_id"):
             raise PermissionError("账号已变化")
-        session.owner, session.cookies = identity, cookies
+        if cfg.get("session_id"):
+            store.save_session(cfg, {"academic": cookies})
+        else:
+            session.owner, session.cookies = identity, cookies
         return result
