@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from base64 import b64encode
 import json
 import inspect
 from importlib.resources import files
@@ -14,7 +15,7 @@ import threading
 import anyio
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations, Request, Result
+from mcp.types import CallToolResult, Icon, TextContent, Tool, ToolAnnotations, Request, Result
 from . import __version__, academics
 from elearning_mcp.client import bundled_browser_environment
 from elearning_mcp.service import ElearningService
@@ -116,7 +117,10 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
     if read_only:
         methods = {name: spec for name, spec in methods.items() if spec["read_only"]}
     # DSH owns its tool prefix separately. Consent must not change our MCP identity.
-    server = Server("fudan-mcp", version=__version__)
+    emblem = files("fudan_mcp").joinpath("emblem.png").read_bytes()
+    icon = Icon(src="data:image/png;base64," + b64encode(emblem).decode("ascii"),
+                mimeType="image/png", sizes=["128x128"])
+    server = Server("fudan-mcp", version=__version__, icons=[icon])
 
     @server.list_tools()
     async def list_tools():

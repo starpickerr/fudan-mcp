@@ -23,6 +23,7 @@ elearning-mcp = "fudan_mcp.server:cli"
 include = ["elearning_mcp*", "fudan_mcp*"]
 
 [tool.setuptools.package-data]
+fudan_mcp = ["emblem.png"]
 elearning_mcp = ["*.json", "*.sql", "*.swift", "*.cs"]
 
 [project.optional-dependencies]

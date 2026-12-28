@@ -4,6 +4,12 @@
 
 本文描述当前检出源码的本地 stdio MCP 服务。它使用 Python SDK `mcp==1.30.0`，需要 Python 3.11 或更新版本。登录使用 Playwright，需要可用的浏览器。CLI 与 MCP 默认各自管理账号和数据。可通过启动参数复用 CLI 账号。只使用 DSH 插件时无需执行以下步骤。
 
+## 服务图标
+
+初始化响应的 `serverInfo.icons` 提供一个 128 × 128 的 PNG 数据 URI，客户端无需联网取图。图标随 Python 包和独立可执行程序分发；不支持图标的客户端可继续使用原有工具。
+
+[校徽](fudan_mcp/emblem.png)取自复旦大学[标识下载页](https://www.fudan.edu.cn/fdbsxz/list.htm)的[校徽、校名及其组合](https://www.fudan.edu.cn/_upload/article/files/bf/08/728cadcb4c309a684ce1ea34a913/15ef31ee-d680-4ca7-908f-62d2fbc55559.rar)。选用 `01校徽原稿.png` 左上角的蓝色圆形校徽，等比缩小，徽内以白色衬底，外角透明。校徽权利归复旦大学所有，仅用于识别本服务所连接的学校。使用校徽不代表校方对本项目的背书。
+
 ## 安装与启动
 
 在仓库目录执行：
