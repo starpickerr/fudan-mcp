@@ -3,8 +3,20 @@ import re
 from .errors import LoginRequired, SyncCancelled, SyncError
 from .utils import parse_date
 
+
+def course_label(course):
+    name = course.get("name")
+    if isinstance(name, str) and name.strip():
+        return name
+    return f"课程 ID {course['id']}（名称未提供）"
+
+
 def course_list(client):
-    return client.list("/api/v1/courses", {"enrollment_type": "student", "enrollment_state": "active", "include[]": "term"})
+    rows = client.list("/api/v1/courses", {"enrollment_type": "student", "enrollment_state": "active", "include[]": "term"})
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or
+            not re.fullmatch(r"[1-9][0-9]{0,19}", str(row.get("id"))) for row in rows):
+        raise SyncError("课程列表缺少可核实的课程 ID。")
+    return rows
 
 
 def select_courses(courses, selectors):
@@ -17,12 +29,13 @@ def select_courses(courses, selectors):
         if match_id:
             query = match_id.group(1)
         matches = [c for c in courses if str(c.get("id")) == query] if query.isdigit() else [
-            c for c in courses if query.casefold() in c.get("name", "").casefold()]
+            c for c in courses if isinstance(c.get("name"), str) and query.casefold() in c["name"].casefold()]
         if len(matches) != 1:
             details = "；".join("{}（ID {}）".format(c.get("name"), c.get("id")) for c in matches)
             raise SyncError("课程“{}”{}。{} 请在 eLearning 设置中刷新课程列表并重新选择课程。".format(
                 query, "未找到" if not matches else "匹配多个结果", details))
-        selected[str(matches[0]["id"])] = matches[0]
+        # A fallback label is display-only. It can never authorize a match.
+        selected[str(matches[0]["id"])] = {**matches[0], "name": course_label(matches[0])}
     return list(selected.values())
 
 

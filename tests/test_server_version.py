@@ -2,6 +2,7 @@
 import asyncio
 from base64 import b64decode
 from hashlib import sha256
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,19 @@ from mcp.client.stdio import stdio_client
 
 
 class ServerVersionTest(unittest.IsolatedAsyncioTestCase):
+    def test_package_and_frozen_service_share_the_project_version(self):
+        import elearning_mcp
+        import fudan_mcp
+
+        root = Path(__file__).resolve().parents[1]
+        project = tomllib.loads((root / 'pyproject.toml').read_text())['project']
+        service = json.loads((root / 'plugin' / 'source-lock.json').read_text())
+        self.assertEqual(fudan_mcp.__version__, project['version'])
+        self.assertEqual(elearning_mcp.__version__, project['version'])
+        self.assertEqual(service['version'], project['version'])
+        for command in ('fudan-mcp', 'elearning-mcp'):
+            self.assertEqual(project['scripts'][command], 'fudan_mcp.server:cli')
+
     async def test_initialize_reports_service_distribution_version(self):
         root = Path(__file__).resolve().parents[1]
         expected = tomllib.loads((root / 'pyproject.toml').read_text())['project']['version']

@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fudan-mcp"
-version = "1.0.17"
+version = "1.1.0"
 description = "Fudan MCP server for eLearning and academic records"
 requires-python = ">=3.11"
 dependencies = [
     "certifi",
+    "jsonschema>=4.20.0",
     "pypdf==6.19.0",
     "mcp==1.30.0",
     "playwright>=1.40,<2",

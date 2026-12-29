@@ -2,7 +2,7 @@
 
 [返回首页](README.md) · [准备环境](#运行环境) · [首次使用](#第一次使用) · [直接运行](#直接运行) · [日志与测试](#日志与测试)
 
-CLI 在本地整理课程、作业、公告和文件。DSH 自行管理账号。独立 MCP 可[显式读取 CLI 账号](MCP.md#在-codex-等本地客户端复用-cli-账号)，配置和同步记录相互独立。新用户请先准备环境，再选择课程。
+CLI 在本地整理课程、作业、公告和文件。独立 MCP 可[显式读取 CLI 账号](MCP.md#在-codex-等本地客户端复用-cli-账号)，配置和同步记录相互独立。新用户请先准备环境，再选择课程。
 
 在仓库根目录启动交互菜单。
 
@@ -202,12 +202,12 @@ python main.py login --manual-login
 
 日志保存在 `logs/elearning.log`，记录操作开始、结束、错误类型和同步数量；达到 1 MiB 后轮转，保留 3 份备份。日志不记录账号密码、Token、Cookie 或接口响应正文。生成的日志、输入和输出文件均被 Git 忽略。
 
-在仓库根目录安装测试依赖并运行离线测试。完整套件包含 unittest 用例和 pytest 函数，用 pytest 可以一起执行。日常使用 CLI 无需安装 pytest。
+按改动选择 [CLI 与独立 MCP 离线测试](CONTRIBUTING.md#离线测试)。以下命令仅针对 CLI 主入口，不包含历史插件测试。日常使用 CLI 无需安装 pytest。
 
 ```sh
 conda activate elearning
 python -m pip install -r requirements.txt pytest
-python -m pytest -q tests
+python -m pytest -q tests/test_main.py
 ```
 
 ## 参考文档

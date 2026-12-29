@@ -170,7 +170,9 @@ with patch.object(DshCredentialStore, 'from_raw', side_effect=expired_store), \\
                     info = await asyncio.wait_for(session.initialize(), timeout=10)
                     self.assertEqual(info.serverInfo.name, 'fudan-mcp')
                     inventory = await session.list_tools()
-                    self.assertEqual({tool.name for tool in inventory.tools}, {'list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment'})
+                    self.assertEqual({tool.name for tool in inventory.tools}, {
+                        'list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment',
+                        'submit_assignment', 'list_assignments', 'list_my_submissions', 'list_discussions'})
                     for tool in inventory.tools:
                         self.assertEqual(tool.annotations.readOnlyHint, tool.name not in {'download_file', 'submit_assignment'})
                     self.assertFalse(next(tool for tool in inventory.tools if tool.name == 'download_file').annotations.destructiveHint)

@@ -1,3 +1,8 @@
+> **历史归档。** 原桌面插件已停止维护。当前入口见[独立 MCP](../MCP.md)和[贡献指南](../CONTRIBUTING.md)。下文仅供历史追溯，不再执行旧版安装、测试、构建或发布流程。
+
+<details>
+<summary>旧插件原始说明</summary>
+
 # 复旦校园助手 · DSH 开发与安装
 
 当前安装渠道为 `@starpickerr/dsh-fudan-elearning`。支持范围和配置见[安装说明](README.md)。下一大版本的新包 `@starpickerr/dsh-fudan` 尚未发布，迁移条件见[正式发布计划](../ROADMAP.md#下一次正式发布计划)。
@@ -42,3 +47,5 @@ npm run test:pack
 ## Windows 图片识别验证
 
 Windows x64 构建使用系统 .NET Framework 4 的 C# 编译器和 WinMetadata 编译 `course-ocr.exe`，安装后直接调用系统 OCR。无需运行 PowerShell 脚本或更改执行策略。识别语言依赖已安装的系统语言包。用合成公告验证有字、无文字与失败状态，核对原图链接，日期和数字以校方原文为准。真实课程和本机离线样本分开记录。
+
+</details>

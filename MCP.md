@@ -1,8 +1,28 @@
 # fudan-mcp
 
-[返回首页](README.md) · [DSH 安装](README.md#安装插件) · [CLI](CLI.md) · [贡献指南](CONTRIBUTING.md)
+[返回首页](README.md) · [本机安装](#安装与启动) · [CLI](CLI.md) · [贡献指南](CONTRIBUTING.md)
 
-本文描述当前检出源码的本地 stdio MCP 服务。它使用 Python SDK `mcp==1.30.0`，需要 Python 3.11 或更新版本。登录使用 Playwright，需要可用的浏览器。CLI 与 MCP 默认各自管理账号和数据。可通过启动参数复用 CLI 账号。只使用 DSH 插件时无需执行以下步骤。
+当前源码中的独立 stdio 服务与 Python 包版本均为 `1.1.0`。使用本机账号或 CLI 账号并启用教务时，共有 30 项工具，增加 `--read-only` 后保留 21 项只读工具。客户端可通过 `initialize` 的 `serverInfo.version` 核对实际服务版本，通过 `tools/list` 确认当前可用工具。原 DSH 插件与对应凭据模式只保留历史协议说明，不作为开发、安装或验收入口。
+
+服务使用 Python SDK `mcp==1.30.0`，需要 Python 3.11 或更新版本。本机登录使用 Playwright，需要可用的浏览器。CLI 与 MCP 默认各自管理账号和数据。可通过启动参数复用 CLI 账号。
+
+## 工具、权限和结果
+
+| 启动方式 | 工具数量 | 边界 |
+| --- | ---: | --- |
+| 普通 eLearning | 21 | 课程数据、文件、传输、设置和游标 |
+| `--academic` 配合 `--local-account` 或 `--cli-env` | 30 | 另有 9 项教务工具，用本机账号页管理登录和退出 |
+| 上一行再加 `--read-only` | 21 | 只读查询，隐藏并拒绝账号管理、下载、提交、设置及游标写入 |
+| 历史 `--dsh-credentials` | 10 | 按 DSH 授予的课程范围读取和传输，另加 `--academic` 时共 19 项 |
+| 旧 `--hosted-connector` | 17 | 参数和结果对象仍由 Core 管理，保留既有工具和调用方式 |
+
+独立服务的 `tools/list` 对每个工具提供 `inputSchema`、`outputSchema` 和读写提示。成功结果位于 `structuredContent.value`。旧客户端可继续解析 `content[0].text` 的 JSON，两个路径给出同一对象。旧托管连接透传 Core 结果对象，按其原有结构读取。失败时先检查 `isError`，查看文本错误。受管账号、CLI 账号和 DSH 的业务错误会返回包含 `error_code` 与 `message` 的 JSON 文本。参数或权限错误也可能由协议层直接报告。
+
+- `get_settings` 的 `value.account_id` 是当前账号的服务内标识。工具列表和声明不授予访问权限。
+- `list_courses` 的 `value` 是数组。按页读取的工具分别使用 `value.rows`、`value.files` 或 `value.source_items`。`fetch_source` 返回 `value.items` 与建议游标。
+- `next_offset` 为整数时，沿用相同查询条件传给下一次 `offset`，为 `null` 时已到末页。若 `status` 为 `partial`，还需核对 `errors`。空页、缺失状态和失败分别处理。
+- 日期、提交状态和成绩等字段可为 `null`。保留未知值，避免根据空值推算截止时间、完成状态或分数。
+- 若服务结果与声明不符，只读操作返回 `invalid_result`。写入回执无法核实时会返回 `write_unknown`，请先核对原记录，避免重复提交。
 
 ## 本机账号管理
 
@@ -75,25 +95,27 @@ codex mcp get fudan-mcp
 
 只读模式仅在服务端注册并放行读取工具。移除 `--academic` 可停用教务，移除 `--read-only` 会恢复 eLearning 的账号管理、下载和提交工具。不要向远程 Agent 上传登录文件。
 
-MCP 握手名固定为 `fudan-mcp`。DSH 原生插件自行管理工具前缀，沿用 `mcp__elearning__`。详见[包名迁移计划](ROADMAP.md#下一次正式发布计划)。
+MCP 握手名固定为 `fudan-mcp`。旧工具前缀 `mcp__elearning__` 仅用于辨识历史连接。
 
 ## 复旦教务查询
 
-使用同一个复旦统一身份认证账号。独立客户端在启动时加 `--academic`，配合 `--cli-env` 使用。只读教务工具不接受学号、地址或密码，无法代办选课、退课或修改 P/NP。独立服务保留原有 eLearning 工具，包括文件提交等写操作。仅把它接给受信任的本机客户端。多个客户端分别启动进程，使用各自的数据目录，指向同一个受保护的 CLI 配置。安装 Python 包后可用 `fudan-mcp`，兼容原命令 `elearning-mcp`。
+使用同一个复旦统一身份认证账号。独立客户端在启动时加 `--academic`，配合 `--cli-env` 或 `--local-account` 使用。只读教务工具不接受学号、地址或密码，无法代办选课、退课或修改 P/NP。独立服务默认保留原有 eLearning 工具，包括文件提交等写操作。仅把它接给受信任的本机客户端。安装 Python 包后可用 `fudan-mcp`，兼容原命令 `elearning-mcp`。
 
 | 工具 | 来源与结果 |
 | --- | --- |
-| list_enrollments | 默认学期的课号、学分、教师和课程考核安排 |
-| get_weekly_schedule | 全周次课表，含星期、节次及原始周次地点。周一为 1，周日为 7 |
-| list_exams | 考试信息页列出的考试及论文，含时间、地点、说明和学校标注的状态，使用北京时间 |
+| get_academic_calendar | 传入 `term`，可选 `week` 和 `weekday`。按公开校历查询教学周、假期和已核实的调课 |
+| get_class_periods | 传入 `term` 和 `campus`，可选 `period` 和 `timetable`。按公开资料核对节次和时刻 |
+| list_enrollments | 课号、学分、教师和课程考核安排。可选 `term`，省略时使用教务默认学期 |
+| get_weekly_schedule | 可选 `term`，省略时沿用默认学期。含星期、节次、周次地点和能核实的教学日期，周一为 1，周日为 7 |
+| list_exams | 默认只读考试页。显式传 `resolve_term=true` 可用本人选课核实缺失的学期，`partial=true` 时不得当作完整快照。`exams` 保留原始记录和 `identity_reason`。`events` 仅列有可靠标识及起止时间的考试，`deadlines` 仅列有可靠标识及明确截止时间的论文 |
 | get_transcript | 已公布的成绩、课程学分、绩点、学校汇总和有数字绩点的学分加权和 |
 | get_academic_ranking | 当前专业排名、同名次人数和附近名次的分组统计，不返回同学身份 |
 | get_pnp_status | P/NP 选择页的状态，是否允许与是否选中分开显示 |
 | get_degree_progress | 培养方案模块审核结果，父子模块学分不能重复累加 |
 
-教务只访问本人菜单。登录仅在复旦统一身份认证页进行。通过本机账号页登录后，教务会话随账号隔离保存。CLI 原凭证和 DSH 模式的教务 Cookie 仅在当前进程内复用。eLearning 继续使用原有会话管理。额外认证、超时或页面变化时返回错误，不能据此认定为没有考试或没有成绩。课程成绩以教务公布为准，eLearning 作业分数单独用 fetch 查询。
+学期可使用 `2026-2027-1` 这样的代码或学校页面完整学期名。公开校历和节次在本机查询。来源、适用范围和未能核实的情况见[教务数据说明](ACADEMICS.md)。个人教务查询只访问本人菜单。登录仅在复旦统一身份认证页进行。通过本机账号页登录后，教务会话随账号隔离保存。CLI 原凭证和 DSH 模式的教务 Cookie 仅在当前进程内复用。eLearning 继续使用原有会话管理。额外认证、超时或页面变化时返回错误，不能据此认定为没有考试或没有成绩。课程成绩以教务公布为准，eLearning 作业分数单独用 fetch 查询。
 
-DSH 原生插件「复旦校园助手」使用 DSH 凭据，保留 mcp__elearning__ 前缀兼容课程范围及简报。新版插件在学校连接设置中点击「本次连接允许教务查询」，只对当前账号和本次连接有效，关闭后禁用，重启或更换账号后重新授权。开发版使用模拟数据。不要在 DSH 中同时加载相同服务的独立副本。
+本机教务和 eLearning 课程权限分别生效。连接 Alcor 时通过 Codex 注册的独立 MCP 查询，使用原有账号范围，避免重复注册。
 
 ## 配置与使用
 
@@ -101,11 +123,13 @@ DSH 原生插件「复旦校园助手」使用 DSH 凭据，保留 mcp__elearnin
 
 ## DSH 凭据模式
 
-`--dsh-credentials` 由兼容宿主提供凭据，开放 `list_courses`、`fetch`、`list_files`、`read_file`、`download_file`、`get_assignment`、`submit_assignment`。该模式与 `--legacy-dir` 和 `--hosted-connector` 互斥。启动时宿主提供 `ALCOR_ELEARNING_CREDENTIAL`，旧的 `STELLA_ELEARNING_CREDENTIAL` 仅作迁移回退。同时设置时内容必须完全一致，否则启动失败。两项都会在解析前从环境中移除。登录 Cookie 留在进程内存中，账号替换或移除后由宿主重建连接。不要手工把密码写进启动命令。正式版插件的功能以[发布说明](https://github.com/starpickerr/fudan-mcp/releases/tag/plugin-v0.3.0)为准。
+以下为历史协议记录，独立服务开发与验收不进入此模式。
 
-DSH 凭据模式不开放账号设置、游标写入或批量 `sync_files` 管理工具。
+`--dsh-credentials` 由兼容宿主提供凭据，开放 `list_courses`、`fetch`、`list_assignments`、`list_my_submissions`、`list_discussions`、`list_files`、`read_file`、`download_file`、`get_assignment`、`submit_assignment`。该模式与 `--legacy-dir` 和 `--hosted-connector` 互斥。启动时宿主提供 `ALCOR_ELEARNING_CREDENTIAL`，旧的 `STELLA_ELEARNING_CREDENTIAL` 仅作迁移回退。同时设置时内容必须完全一致，否则启动失败。两项都会在解析前从环境中移除。登录 Cookie 留在进程内存中，账号替换或移除后由宿主重建连接。不要手工把密码写进启动命令。正式版插件的功能以[发布说明](https://github.com/starpickerr/fudan-mcp/releases/tag/plugin-v0.3.0)为准。
 
-可使用 `.venv/bin/python -m unittest tests.test_dsh_credentials -v` 运行对应离线测试。真实登录需学校服务、可用浏览器和用户授权；离线测试不证明真实账号可用。原 CLI 仍通过 `python main.py` 使用，见 [README.md](README.md)。
+DSH 凭据模式不开放站内信、账号设置、游标写入或批量 `sync_files` 管理工具。
+
+当前离线检查见[贡献指南](CONTRIBUTING.md#离线测试)。真实登录需要学校服务、可用浏览器和用户授权。离线测试不证明真实账号可用。原 CLI 仍通过 `python main.py` 使用，见 [README.md](README.md)。
 
 ## 文件操作
 
@@ -116,6 +140,23 @@ DSH 凭据模式不开放账号设置、游标写入或批量 `sync_files` 管�
 POST 不自动重试。只有正式回执返回 submitted 才算交作业成功；网络超时或 submission_unknown 时先查询当前次数和附件，避免重复提交。失败可能保留已上传但未提交的文件，不会自动删除远端数据。宿主负责工具调用及本地文件的用户授权，MCP 注解不构成权限控制。
 
 ## 整课查询与课件阅读
+
+以下四项只读查询都支持 `offset` 和 `limit`，默认从 0 开始，每页 20 项，最多 50 项。结果含 `rows`、`total`、`next_offset`、`account_id`、`status` 和 `errors`。课程查询可通过 `course_ids` 选择已授权的课程。ID 使用十进制字符串。
+
+| 工具 | 查询范围 |
+| --- | --- |
+| `list_assignments` | 全部可见作业，含已提交、已关闭和无截止的项目。可用 `query` 按标题筛选 |
+| `list_my_submissions` | 本人可核验的历史提交及附件名称，可选 `assignment_id` |
+| `list_discussions` | 讨论主题列表。指定单个课程和 `topic_id` 可读取可见回复 |
+| `list_conversations` | 本人账号的未归档会话。指定 `conversation_id` 可读取会话消息。限独立本机账号范围 |
+
+明确传入课程 ID 后，如在当前学期未找到，会继续核对该门已结束的课程是否仍可读取。省略 ID 时不会展开全部已结束课程。作业的 `completed`、`missing` 和 `redo_request` 均可为 `null`。只有评分、缺少提交依据时，完成状态保留未知。
+
+查询本人历史时，若[批量提交](https://developerdocs.instructure.com/services/canvas/resources/submissions#method.submissions_api.for_students)的可见性标记与当前作业清单冲突，工具会舍弃该批量记录。只有作业清单另行确认本人可见且有提交时间与次数时，才核验[本人单份记录](https://developerdocs.instructure.com/services/canvas/resources/submissions#method.submissions_api.show)。单份查询须明确允许查看，且本人、课程、作业和提交信息一致。每次调用最多核验 20 份，计入整次查询的 200 次上游请求预算。
+
+关联作业当前不可见、历史缺页或超过预算时，`status` 为 `partial`，原因见 `errors`。此时 `total` 和 `next_offset` 仅覆盖已核实的记录，空列表不能证明本人未提交。可用 `list_my_submissions(course_ids=["课程ID"], assignment_id="作业ID")` 缩小范围，两个 ID 均取自可见作业清单。
+
+讨论和站内信查询不会标为已读或发送消息。正文按长度裁剪，检查 `text_truncated` 判断是否完整。
 
 下面的整课视图、按教学单元列出文件和直接阅读课件属于开发分支，DSH 插件 0.3.0 尚未提供。
 

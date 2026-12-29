@@ -1,5 +1,9 @@
-# eLearning 开发与发布
+# FudanMCP 开发与发布
 
-多仓检出时按需读取上级工作区的 `../AGENTS.md`（若存在且未加载）。常规开发从 develop 创建任务分支；仅适配 DSH 时从上次正式发布标签开隔离补丁分支，仍执行下述双分支核验。只更新明确授权的目标；合并或推送不代表授权发布。
+本仓开发[独立本机 MCP 服务](MCP.md)和 [CLI](CLI.md)。服务保留公共接口、旧客户端协议、账号和资源授权边界，以及 macOS arm64 和 Windows x64 的独立验证。Codex 等客户端各自注册和授权。Alcor 只按 MCP 契约接入，不参与本仓构建。
 
-**本仓特例（含预发布）：** 要发布的同一验收提交（含版本及锁文件）须已进入远端 develop 和 main。刷新后分别执行 `git merge-base --is-ancestor <发布SHA> origin/develop` 与 `git merge-base --is-ancestor <发布SHA> origin/main`。任一未通过，不推标签、不公开 GitHub Release、不发布 npm。通过后按授权用同一 SHA 打标签、构建与发布。
+DSH 插件已停止维护。旧 npm 包、目录、凭据模式、清单和 CI 仅用于历史追溯，不触发宿主适配、构建、启动、测试、打包或发布。保留旧资料、依赖、已发布版本和回退记录。
+
+多仓检出时按需读取上级工作区的 `../AGENTS.md`。开发从 develop 创建任务分支或恢复原分支。按[贡献指南](CONTRIBUTING.md)选择离线用例，默认使用临时环境和合成数据。真实账号、权限变化和写入分别按授权执行。只更新明确授权的目标，合并或推送不代表授权发布。
+
+**发布与预发布的双分支约束**　仅在明确授权发布独立服务时，核实同一验收提交（含版本及适用的锁文件）已进入远端 develop 和 main。刷新后分别执行 `git merge-base --is-ancestor <发布SHA> origin/develop` 与 `git merge-base --is-ancestor <发布SHA> origin/main`。任一未通过，停止打标签和分发。通过后仍只按获准的目标、渠道及同一 SHA 操作，不触发旧插件工作流。本机更新不授予发布权限。

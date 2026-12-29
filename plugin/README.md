@@ -1,3 +1,8 @@
+> **历史归档。** 原桌面插件已停止维护。当前入口见[独立 MCP](../MCP.md)和[贡献指南](../CONTRIBUTING.md)。下文仅供历史追溯，不再执行旧版安装、测试、构建或发布流程。
+
+<details>
+<summary>旧插件原始说明</summary>
+
 # 复旦校园助手
 
 在 DSH 对话中查看复旦课程、作业、公告、测验、成绩和文件。支持下载课件和经授权提交文件型作业。可以独立安装，也可以配合 [Alcor](https://github.com/starpickerr/dsh-alcor-secretary) 按课程和资源类型生成简报。
@@ -21,3 +26,5 @@
 [使用与排障](https://github.com/starpickerr/dsh-fudan-elearning) · [源码和构建说明](https://github.com/starpickerr/fudan-mcp/blob/develop/plugin/GUIDE.md)
 
 **English** — Add `@starpickerr/dsh-fudan-elearning` in DSH Desktop on an Apple Silicon Mac or Windows x64. Save your Fudan credentials in the plugin settings, test the connection and ask for your course list. Check the release notes for compatible DSH versions.
+
+</details>
