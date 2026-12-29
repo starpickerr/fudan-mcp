@@ -27,6 +27,35 @@ _SSO_HOST = "id.fudan.edu.cn"
 _FAKE_IP = (ipaddress.ip_network('198.18.0.0/15'), ipaddress.ip_network('2001:2::/48'))
 
 
+def fixed_next_link(link, base, path, params):
+    """Allow page navigation, never a change of subject, resource, or associations."""
+    denied = "分页地址或范围改变，已停止查询。"
+    if not isinstance(link, str) or len(link) > 8192 or re.search(r"[\x00-\x20\\]", link):
+        raise PermissionError(denied)
+    try:
+        page = urllib.parse.urlsplit(link)
+        query = urllib.parse.parse_qs(page.query, keep_blank_values=True, strict_parsing=True, max_num_fields=32)
+    except (ValueError, TypeError):
+        raise PermissionError(denied) from None
+    if (page.scheme != "https" or page.netloc != urllib.parse.urlsplit(base).netloc or
+            page.username or page.password or page.fragment or page.path not in (path, path + ".json")):
+        raise PermissionError(denied)
+    # Preserve opaque continuation values by following the original URL.
+    # Canvas must echo the scope fields, including the caller's enrollment.
+    pages = {"page", "cursor", "page_token", "bookmark"}
+    for key in pages | {"per_page"}:
+        values = query.pop(key, None)
+        if values and (len(values) != 1 or not values[0]):
+            raise PermissionError(denied)
+        if key == "per_page" and values and not re.fullmatch(r"[1-9][0-9]?|100", values[0]):
+            raise PermissionError(denied)
+    expected = {k: sorted(str(x) for x in (v if isinstance(v, list) else [v]))
+                for k, v in params.items() if k not in pages and k != "per_page"}
+    if {k: sorted(v) for k, v in query.items()} != expected:
+        raise PermissionError(denied)
+    return link
+
+
 def transfer_url(url, origin):
     _transfer_address(url, origin)
     return url
@@ -105,6 +134,11 @@ class SafeRedirect(urllib.request.HTTPRedirectHandler):
             # An expired Canvas API session goes through the browser login, not the file-address check.
             fp.close()
             raise LoginRequired("学校登录已失效，需要重新验证。")
+        if getattr(req, "_fixed_read", False):
+            # A different endpoint could broaden a course query or opt a
+            # conversation back into its default mark-as-read behavior.
+            fp.close()
+            raise SyncError("只读查询地址已变化，已停止读取。")
         redirect = super().redirect_request(req, fp, code, msg, headers, newurl)
         # Never forward authentication headers to another host.
         if source.netloc != target.netloc:
@@ -160,6 +194,8 @@ def cookie_matches_host(domain, host):
 
 
 class Canvas:
+    fixed_read = False
+
     def __init__(self, config, store, cookies=None, auto_login=True, cancel_event=None, progress_callback=None,
                  opener_factory=None, context_setup=None, login_config=None):
         self.config = config
@@ -276,8 +312,9 @@ class Canvas:
             try:
                 # A cancelled agent must not hold its session behind a 60 s socket read.
                 opener = self.opener if api else self.download_opener
-                response = opener.open(urllib.request.Request(url, headers=headers),
-                                       timeout=5 if self.cancel_event is not None else 60)
+                request = urllib.request.Request(url, headers=headers)
+                request._fixed_read = api and (self.fixed_read or parsed.path == "/api/v1/users/self/profile")
+                response = opener.open(request, timeout=5 if self.cancel_event is not None else 60)
                 if self.cancel_event is not None and self.cancel_event.is_set():
                     response.close()
                     raise SyncCancelled("eLearning 读取已取消")
@@ -320,11 +357,22 @@ class Canvas:
             path += ("&" if "?" in path else "?") + urllib.parse.urlencode(params, doseq=True)
         with self.open(path) as response:
             try:
-                data = json.load(response)
+                if self.fixed_read:
+                    chunk = response.read(8 * 1024 * 1024 + 1)
+                    if len(chunk) > 8 * 1024 * 1024:
+                        raise SyncError("单页内容过大，请缩小查询范围。")
+                    data = json.loads(chunk)
+                else:
+                    data = json.load(response)
             except (ValueError, UnicodeDecodeError):
                 raise SyncError("接口数据格式不正确。") from None
             self.check_cancelled()
-            return data, next_link(response.headers.get("Link"))
+            link = response.headers.get("Link")
+            following = next_link(link)
+            if self.fixed_read and link and ('next' in link.lower() and not following or
+                    len(re.findall(r'\brel\s*=\s*"?next\b', link, re.I)) > 1):
+                raise SyncError("无法核对下一页，未完成查询。")
+            return data, following
 
     def post(self, path, fields):
         """Authenticated writes are never retried, including after ambiguous failures."""
@@ -417,6 +465,7 @@ class Canvas:
 
     def list(self, path, params=None):
         params = dict(params or {}, per_page=100)
+        root, scope = path, params
         output, seen = [], set()
         while path:
             self.check_cancelled()
@@ -427,6 +476,11 @@ class Canvas:
             params = None
             if not isinstance(data, list):
                 raise SyncError("接口未返回列表。")
+            if self.fixed_read:
+                if len(seen) > 100 or len(output) + len(data) > 10000:
+                    raise SyncError("课程查询达到上限，未完成读取。")
+                if path:
+                    fixed_next_link(path, self.base, root, scope)
             output.extend(data)
         return output
 
@@ -451,11 +505,26 @@ def read_login_credentials(config):
     return username, password
 
 
+def verified_viewer(config, profile):
+    if not isinstance(profile, dict) or not re.fullmatch(r"[1-9][0-9]{0,19}", str(profile.get("id"))):
+        raise LoginRequired("未能验证登录状态，请检查登录配置。")
+    names = {str(profile[k]).strip().casefold() for k in ("login_id", "sis_user_id") if profile.get(k)}
+    if (names and config["username"].casefold() not in names or
+            profile.get("status", "ok") not in ("ok", "success", "active") or
+            profile.get("errors") or profile.get("isError") or profile.get("enabled") is False):
+        raise LoginRequired("无法核验当前登录用户。")
+    return str(profile["id"])
+
+
 def ensure_login(config, store, cancel_event=None, progress_callback=None):
     canvas = Canvas(config, store, cancel_event=cancel_event, progress_callback=progress_callback)
-    profile, _ = canvas.get("/api/v1/users/self/profile")
-    if not isinstance(profile, dict) or not profile.get("id"):
+    fixed = canvas.fixed_read
+    canvas.fixed_read = True
+    profile, following = canvas.get("/api/v1/users/self/profile")
+    if following:
         raise LoginRequired("未能验证登录状态，请检查登录配置。")
+    canvas.verified_user_id = verified_viewer(config, profile)
+    canvas.fixed_read = fixed
     return canvas
 
 

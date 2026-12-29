@@ -116,11 +116,22 @@ class AcademicMCP(unittest.IsolatedAsyncioTestCase):
         bootstrap = """
 from unittest.mock import patch
 from fudan_mcp.server import cli
-def read(store, name, cancel, session):
+from fudan_mcp import academics as ac
+def read(store, name, cancel, session, **kwargs):
     assert store.load_settings()['username'] == 'synthetic-user'
     if name == 'get_transcript':
         raise RuntimeError('test-only-value')
-    return {'source': name}
+    if name == 'get_academic_ranking':
+        return ac.ranking({'平均绩点':'3.1','总学分':'3','专业排名':'1'}, '共 1 人', [('1','3.1')])
+    if name == 'get_weekly_schedule':
+        return ac.timetable(kwargs.get('term', '2026-2027-1'), [[1,1,2,'示例 1~16周 邯郸校区']])
+    if name == 'list_exams':
+        return ac.exams([['unfinished',['合成课程（考试）','2026-12-20 13:30-15:10','模拟教室',''],{'exam_id':'a'}]])
+    if name == 'get_academic_calendar':
+        return ac.academic_calendar(**kwargs)
+    if name == 'get_class_periods':
+        return ac.class_periods(**kwargs)
+    raise AssertionError(name)
 with patch('fudan_mcp.academics.query', read):
     cli()
 """
@@ -136,9 +147,23 @@ with patch('fudan_mcp.academics.query', read):
                     self.assertEqual((await client.initialize()).serverInfo.name, "fudan-mcp")
                     tools = {t.name:t for t in (await client.list_tools()).tools}
                     self.assertIn("list_courses", tools)
-                    for name in ac.PAGES:
+                    for name in (*ac.PAGES, *ac.PUBLIC):
                         self.assertTrue(tools[name].annotations.readOnlyHint)
                         self.assertFalse(tools[name].inputSchema["additionalProperties"])
+                        self.assertIn("value", tools[name].outputSchema["properties"])
+                    async def read(name, **args):
+                        result = await client.call_tool(name, args)
+                        self.assertFalse(result.isError, name)
+                        return result.structuredContent["value"]
+                    self.assertEqual((await read("get_weekly_schedule"))["term"], "2026-2027-1")
+                    self.assertEqual((await read("get_weekly_schedule",term="2025-2026-2"))["term"], "2025-2026-2")
+                    self.assertEqual(len((await read("list_exams"))["events"]), 1)
+                    days = await read("get_academic_calendar", term="2025-2026-2", week=10, weekday=2)
+                    self.assertEqual(days["dates"][0]["teaching_date"], "2026-05-09")
+                    times = await read("get_class_periods", term="2026-2027-1", campus="江湾", period=1)
+                    self.assertEqual(times["periods"][0]["start_time"], "08:00")
+                    self.assertTrue((await client.call_tool("get_academic_calendar", {"week":0})).isError)
+                    self.assertTrue((await client.call_tool("get_weekly_schedule", {"term":4})).isError)
                     tool = "get_academic_ranking"
                     self.assertFalse((await client.call_tool(tool, {})).isError)
                     self.assertTrue((await client.call_tool(tool, {"student_id": "other"})).isError)

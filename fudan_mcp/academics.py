@@ -8,18 +8,24 @@ import secrets
 from urllib.parse import urlsplit
 
 from elearning_mcp.errors import LoginRequired, SyncCancelled, SyncError
-from elearning_mcp.store import DEFAULTS
+from elearning_mcp.store import DEFAULTS, account_id
+from .academic_exams import normalize_exams, resolve_exam_terms
+from .academic_calendar import academic_calendar, term_code
+from .academic_periods import class_periods, portal_weeks, slot_times
 
 PORTAL = "https://fdjwgl.fudan.edu.cn"
 SSO = "https://id.fudan.edu.cn"
+PUBLIC = ("get_academic_calendar", "get_class_periods")
 PAGES = {
     "list_exams": ("/student/for-std/exam-arrange", ".exam-table tr:visible"),
-    "get_weekly_schedule": ("/student/for-std/course-table", ".courseTable .td-content:not(:empty)"),
+    "get_weekly_schedule": ("/student/for-std/course-table",
+                            ".courseTable .td-content:not(:empty):visible, .courseTable .tr-empty:visible"),
     "get_pnp_status": ("/student/for-std/pnp-apply-list", ".subGradeTable tbody tr td:nth-child(9)"),
     "get_degree_progress": ("/student/for-std/program-completion-preview", ".std-plan-audit-result-table tr"),
     "get_academic_ranking": ("/student/for-std/grade/my-gpa", ".data-table tbody tr"),
     "get_transcript": ("/student/for-std/grade/sheet", ".student-grade-table:visible tr:nth-child(2), .student-grade-table:visible tbody tr"),
-    "list_enrollments": ("/student/for-std/course-table", "table.table-two-bisection tr:nth-child(2), table.table-two-bisection tbody tr"),
+    "list_enrollments": ("/student/for-std/course-table",
+                         "table.table-two-bisection tr:nth-child(2):visible, table.table-two-bisection tbody tr:visible"),
 }
 
 
@@ -83,8 +89,8 @@ def transcript(summary, tables):
             "weighted_points": float(weighted), "courses": rows}
 
 
-def enrollments(term, header, rows):
-    require(term and header[:4] == ["序号", "课程序号", "课程名称", "学分"] and rows)
+def enrollments(term, header, rows, *, available=None, empty=False):
+    require(term and header[:4] == ["序号", "课程序号", "课程名称", "学分"] and (rows or empty))
     courses = []
     total = Decimal(0)
     for row in rows:
@@ -99,26 +105,47 @@ def enrollments(term, header, rows):
             if key:
                 course[key] = value or None
         courses.append(course)
-    return {"source": "我的课表", "term": term, "credits": float(total), "courses": courses}
+    return {"source": "我的课表", "term": term, "term_code": term_code(term),
+            "available_terms": available or [term], "credits": float(total), "courses": courses}
 
 
 def exams(records):
-    result = []
-    for status, cells in records:
-        require(status in ("finished", "unfinished") and len(cells) == 4 and cells[0])
-        result.append(dict(zip(("course_and_type", "time", "location", "instructions"), cells),
-                           status=status))
-    return {"source": "考试信息", "timezone": "Asia/Shanghai", "exams": result}
+    require(len(records) <= 500)
+    for row in records:
+        require(len(row) in (2, 3) and row[0] in ("finished", "unfinished") and len(row[1]) == 4
+                and all(isinstance(cell, str) for cell in row[1]) and row[1][0].strip())
+        if len(row) == 3:
+            require(isinstance(row[2], dict) and all(isinstance(v, str) or v is None for v in row[2].values()))
+    return normalize_exams(records)
 
 
-def timetable(term, entries):
-    require(term and entries)
+def timetable(term, entries, *, available=None, empty=False):
+    require(term and (entries or empty) and len(entries) <= 300)
+    calendar = academic_calendar(term)
+    urls = list(calendar["source_urls"])
     slots = []
-    for weekday, start, length, detail in entries:
-        require(weekday in range(1, 8) and start in range(1, 31) and 1 <= length <= 30 and detail)
+    for entry in entries:
+        require(len(entry) in (4, 5))
+        weekday, start, length, detail = entry[:4]
+        require(all(type(n) is int for n in (weekday, start, length)) and weekday in range(1, 8)
+                and 1 <= start <= start + length - 1 <= 30 and isinstance(detail, str) and detail.strip())
+        last = start + length - 1
+        weeks, week_status = portal_weeks(detail, entry[4] if len(entry) == 5 else None)
+        if week_status == "ambiguous":
+            # An unparsed meeting may have a different campus and bell schedule.
+            campus, begins, ends, status = None, None, None, "unknown"
+        else:
+            campus, begins, ends, status, references = slot_times(detail, term, start, last)
+            urls.extend(references)
+        dates = [row for row in calendar["dates"] if weeks and row["week"] in weeks and row["weekday"] == weekday]
         slots.append({"weekday": weekday, "first_period": start,
-                      "last_period": start + length - 1, "detail": detail})
-    return {"source": "我的课表", "term": term, "slots": sorted(slots, key=lambda r: (r["weekday"], r["first_period"]))}
+                      "last_period": last, "detail": detail, "weeks": weeks, "week_status": week_status,
+                      "dates": dates, "date_status": "calendar" if dates else "week_unknown" if not weeks else "calendar_unknown",
+                      "campus": campus, "start_time": begins, "end_time": ends, "time_status": status})
+    return {"source": "我的课表", "term": term, "term_code": term_code(term), "available_terms": available or [term],
+            "timezone": "Asia/Shanghai", "source_urls": list(dict.fromkeys(urls)),
+            "limitations": [*calendar["limitations"], "课程周次、校区或节次有歧义时请核对原课表。时刻仅供参考。"],
+            "slots": sorted(slots, key=lambda r: (r["weekday"], r["first_period"]))}
 
 
 def pnp_status(term, header, rows):
@@ -139,11 +166,63 @@ def degree_progress(groups):
         for name, req, done, status in groups]}
 
 
-def extract(page, tool):
+def _semesters(page):
+    available = page.locator("#allSemesters").evaluate("""s => Array.from(s.options)
+        .filter(o => !o.matches(':disabled') && o.value && o.text.trim())
+        .map(o => ({term:o.text.trim(), value:o.value, selected:o.selected}))""")
+    selected = [item for item in available if item["selected"]]
+    require(len(selected) == 1)
+    return selected[0], available
+
+
+def _choose_term(page, tool, requested, cancel):
+    current, choices = _semesters(page)
+    normalized = term_code(requested)
+    matches = [row for row in choices if row["term"] == requested
+               or normalized and term_code(row["term"]) == normalized]
+    if len(matches) != 1 or sum(row["value"] == matches[0]["value"] for row in choices) != 1:
+        raise SyncError("目标学期不可用或无法唯一确定", code="academic_term")
+    target = matches[0]
+    if target != current:
+        _check_cancel(cancel)
+        marker = page.locator(PAGES[tool][1]).first
+        document_time = marker.evaluate("() => performance.timeOrigin")
+        previous = marker.element_handle()
+        _check_cancel(cancel)
+        page.locator("#allSemesters").select_option(value=target["value"])
+        _check_cancel(cancel)
+        # The select value changes before the network result arrives. An old
+        # visible row cannot be used as proof that a different term loaded.
+        previous.wait_for_element_state("hidden")
+        marker.wait_for(state="visible")
+        # A full navigation invalidates handles to the old document. Within
+        # the same document require actual replacement, not a show/hide.
+        if marker.evaluate("() => performance.timeOrigin") == document_time:
+            require(marker.evaluate("(node, old) => !old.isConnected && node !== old", previous))
+        _check_cancel(cancel)
+        _check_page(page, PAGES[tool][0])
+    return target["term"], target["value"]
+
+
+def extract(page, tool, requested=None):
     if tool == "list_exams":
-        records = page.locator(".exam-table tr.exam-row").evaluate_all("""rs => rs.map(r => [
-            ['finished','unfinished'].find(s => r.classList.contains(s)),
-            Array.from(r.cells,c => c.textContent.trim().replace(/\\s+/g,' '))])""")
+        records = page.locator(".exam-table tr.exam-row").evaluate_all(r"""rs => rs.map(r => {
+            const first = r.cells[0];
+            const tags = Array.from(first?.querySelectorAll('span') || []);
+            const meta = {arrangement_id:r.dataset.examArrangeId, exam_id:r.dataset.examId,
+                semester_id:r.dataset.semesterId || r.closest('.exam-table').dataset.semesterId,
+                lesson_id:r.dataset.lessonId, exam_type:r.dataset.examType};
+            if (first?.dataset.label?.normalize('NFKC').replace(/\s/g,'').replace(/:$/, '') === '课程信息' && tags.length === 4 &&
+                tags.every(s => s.parentElement === tags[0].parentElement) &&
+                tags[3].classList.contains('tag-span')) {
+                const [name, section, method, stage] = tags.map(s => s.textContent.trim());
+                const label = /^\(([^()]+)\)$/.exec(method.normalize('NFKC'));
+                if (name && /^[A-Za-z0-9_-]+\.\d{1,3}$/.test(section) && label && stage)
+                    Object.assign(meta, {course_name:name, section, assessment_type:label[1].trim(), assessment_stage:stage});
+            }
+            return [['finished','unfinished'].find(s => r.classList.contains(s)),
+                    Array.from(r.cells,c => c.textContent.trim().replace(/\s+/g,' ')), meta];
+        })""")
         require(records or page.locator(".exam-table .tr-empty:visible").count())
         return exams(records)
     if tool == "get_pnp_status":
@@ -174,17 +253,55 @@ def extract(page, tool):
             return [t.previousElementSibling.querySelector('h3.semesterName').innerText.trim(), rows[0], rows.slice(1)];
         })""")
         return transcript(summary, tables)
-    term = page.locator("#allSemesters").evaluate("s => s.selectedOptions[0].text.trim()")
+    current, choices = _semesters(page)
+    term = current["term"]
+    if requested and requested != (term, current["value"]):
+        raise SyncError("教务学期已变化", code="academic_term")
+    available = [row["term"] for row in choices]
     if tool == "get_weekly_schedule":
-        entries = page.locator("table.courseTable").evaluate("""t => Array.from(t.rows).flatMap(r =>
-            Array.from(r.querySelectorAll('td.td-content')).filter(c => c.innerText.trim()).map(c =>
-                [Number([...c.classList].find(x => /^[1-7]$/.test(x))),
-                 Number(r.querySelector('.dayPartUnit').innerText), c.rowSpan, c.innerText.trim()]))""")
-        return timetable(term, entries)
-    require(tool == "list_enrollments")
-    rows = page.locator("table.table-two-bisection").evaluate(
-        "t => Array.from(t.rows, r => Array.from(r.cells).map(c => c.innerText.trim()))")
-    return enrollments(term, rows[0], rows[1:])
+        entries = page.locator("table.courseTable:visible").evaluate(r"""t => Array.from(t.rows).flatMap(r =>
+            Array.from(r.querySelectorAll('td.td-content')).filter(c => c.innerText.trim()).map(c => {
+                const compact = s => s.replace(/\s+/g, '');
+                const visible = compact(c.innerText) === compact(c.textContent);
+                const blocks = c.querySelectorAll('.tdHtml, .td-html');
+                // Only plain legacy cells can fall back to week-labelled prose.
+                let weeks = visible && !c.querySelector(':not(br)') ? null : [];
+                const block = blocks[0];
+                if (visible && blocks.length === 1 && block.parentElement === c &&
+                    compact(c.textContent) === compact(block.textContent) &&
+                    block.querySelectorAll('.course-name').length === 1 &&
+                    block.querySelector(':scope > .course-name')) {
+                    const [teacher, field, ...extra] = block.querySelectorAll('span');
+                    if (teacher?.matches('.mobile-hide:not(.append-str)') &&
+                        field?.matches('.mobile-hide:not(.append-str)') && !field.childElementCount &&
+                        field.parentElement.parentElement === block &&
+                        field.previousSibling?.previousSibling === teacher &&
+                        field.previousSibling.nodeType === Node.TEXT_NODE &&
+                        /^\s*[(（]\s*$/.test(field.previousSibling.textContent) &&
+                        field.nextSibling?.nodeType === Node.TEXT_NODE &&
+                        /^\s*[^,、()\d\s]{1,8}校区(?:[^()]|\([^()]+\))+\)\s*$/.test(
+                            field.nextSibling.textContent.normalize('NFKC')) &&
+                        extra.every(n => n.matches('.mobile-hide.append-str') && !n.querySelector(':not(br)')) &&
+                        (c.innerText.match(/校区/g) || []).length ===
+                            1 + extra.reduce((n, el) => n + el.innerText.trim().split(/\r?\n/).length, 0)) {
+                        weeks = [field.textContent, ...extra.map(n => n.innerText)];
+                    }
+                }
+                return [Number([...c.classList].find(x => /^[1-7]$/.test(x))),
+                    Number(r.querySelector('.dayPartUnit').innerText), c.rowSpan, c.innerText.trim(), weeks];
+            }))""")
+        empty = page.locator("table.courseTable .tr-empty:visible").count()
+        require(not empty or requested and not entries and empty == 1)
+        result = timetable(term, entries, available=available, empty=bool(empty))
+    else:
+        require(tool == "list_enrollments")
+        rows = page.locator("table.table-two-bisection:visible").evaluate(
+            "t => Array.from(t.rows, r => Array.from(r.cells).map(c => c.innerText.trim()))")
+        empty = page.locator("table.table-two-bisection .tr-empty:visible").count()
+        require(rows and (not empty or len(rows) == 2 and empty == 1))
+        result = enrollments(term, rows[0], [] if empty else rows[1:], available=available, empty=bool(empty))
+    require(_semesters(page)[0] == current)
+    return result
 
 
 def _credentials(store):
@@ -218,10 +335,16 @@ def submit_login(page, login, cancel=None):
     page.get_by_role("button", name=re.compile(r"^\s*(登录|Sign in|Log in|Login)\s*$", re.I)).click()
 
 
-def _read(page, login, tool, cancel):
+def _check_page(page, path):
+    require(page.url.startswith(PORTAL + "/") and (urlsplit(page.url).path + "/").startswith(path + "/"))
+
+
+def _open_page(page, login, tool, cancel):
     path, selector = PAGES[tool]
     page.set_default_timeout(12000)
+    _check_cancel(cancel)
     page.goto(PORTAL + path, wait_until="domcontentloaded")
+    _check_cancel(cancel)
     if not page.url.startswith(PORTAL + "/"):
         if not login[1]:
             raise LoginRequired("教务登录已过期。")
@@ -232,9 +355,50 @@ def _read(page, login, tool, cancel):
         page.goto(PORTAL + path, wait_until="domcontentloaded")
     page.locator(selector).first.wait_for(state="attached")
     _check_cancel(cancel)
-    require(page.url.startswith(PORTAL + "/") and
-            (urlsplit(page.url).path + "/").startswith(path + "/"))
-    return extract(page, tool)
+    _check_page(page, path)
+
+
+def _read(page, login, tool, cancel, term=None):
+    _open_page(page, login, tool, cancel)
+    selected = _choose_term(page, tool, term, cancel) if term else None
+    _check_cancel(cancel)
+    result = extract(page, tool, selected)
+    _check_page(page, PAGES[tool][0])
+    return result
+
+
+def _resolve_exams(page, result, cancel):
+    from playwright.sync_api import Error
+
+    # Reuse this page's signed-in session only. Never attempt a second login.
+    available = None
+    failed = False
+
+    def lookup(code):
+        nonlocal available, failed
+        _check_cancel(cancel)
+        if failed:
+            return None
+        try:
+            if available is None:
+                _open_page(page, ("", ""), "list_enrollments", cancel)
+                available = {term_code(item["term"]) for item in _semesters(page)[1]}
+                require(available - {None})
+            if code not in available:
+                # An old term outside the offered range isn't a failed request.
+                return {"term_code": None, "courses": []}
+            selected = _choose_term(page, "list_enrollments", code, cancel)
+            _check_cancel(cancel)
+            current = extract(page, "list_enrollments", selected)
+            _check_page(page, PAGES["list_enrollments"][0])
+            return current
+        except SyncCancelled:
+            raise
+        except (Error, SyncError):
+            failed = True
+            return None
+
+    return resolve_exam_terms(result, lookup)
 
 
 class AcademicSession:
@@ -250,7 +414,16 @@ class AcademicSession:
         self.cookies = []
 
 
-def query(store, tool, cancel=None, session=None):
+def query(store, tool, cancel=None, session=None, **params):
+    _check_cancel(cancel)
+    if tool in PUBLIC:
+        return (academic_calendar if tool == "get_academic_calendar" else class_periods)(**params)
+    resolve_term = params.pop("resolve_term", False) if tool == "list_exams" else False
+    if type(resolve_term) is not bool:
+        raise SyncError("请选择是否核对学期", code="academic_term")
+    if params and (tool not in ("get_weekly_schedule", "list_enrollments") or set(params) != {"term"}
+                   or not isinstance(params["term"], str) or not 1 <= len(params["term"].strip()) <= 80):
+        raise SyncError("请选择有效学期", code="academic_term")
     from playwright.sync_api import Error, TimeoutError, sync_playwright
 
     session = session or AcademicSession()
@@ -266,6 +439,13 @@ def query(store, tool, cancel=None, session=None):
         identity = login[0], cfg.get("session_id"), hmac.digest(session.key, login[1].encode(), "sha256")
         if session.owner != identity:
             session.clear()
+
+        def check_owner():
+            _check_cancel(cancel)
+            current = _credentials(store)
+            if (current["username"], current["password"]) != login or current.get("session_id") != cfg.get("session_id"):
+                raise PermissionError("账号已变化")
+
         options = {"headless": True, "chromium_sandbox": True}
         try:
             with sync_playwright() as pw:
@@ -277,11 +457,19 @@ def query(store, tool, cancel=None, session=None):
                         saved = store.load_session(cfg).get("academic", [])
                     if saved:
                         page.context.add_cookies(saved)
-                    result = _read(page, login, tool, cancel)
+                    result = _read(page, login, tool, cancel, **params)
+                    if resolve_term:
+                        check_owner()
+                        result = _resolve_exams(page, result, cancel)
+                        result["account_id"] = account_id(cfg)
+                    _check_cancel(cancel)
                     cookies = [c for c in page.context.cookies([PORTAL + "/student/"])
                                if c["domain"] == urlsplit(PORTAL).hostname]
                 finally:
                     browser.close()
+        except (PermissionError, LoginRequired, SyncCancelled):
+            session.clear()
+            raise
         except TimeoutError:
             session.clear()
             raise SyncError("教务登录或加载超时", code="academic_timeout") from None
@@ -289,10 +477,7 @@ def query(store, tool, cancel=None, session=None):
             session.clear()
             raise SyncError("教务页面不可用", code="academic_unavailable") from None
         session.clear()
-        _check_cancel(cancel)
-        current = _credentials(store)
-        if (current["username"], current["password"]) != login or current.get("session_id") != cfg.get("session_id"):
-            raise PermissionError("账号已变化")
+        check_owner()
         if cfg.get("session_id"):
             store.save_session(cfg, {"academic": cookies})
         else:

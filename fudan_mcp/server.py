@@ -13,10 +13,13 @@ from pathlib import Path
 import threading
 
 import anyio
+from jsonschema import Draft202012Validator
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, Icon, TextContent, Tool, ToolAnnotations, Request, Result
-from . import __version__, academics
+from . import __version__, academics, academic_schemas
+from .output_schemas import output_schemas
+from elearning_mcp import reading_schemas
 from elearning_mcp.client import bundled_browser_environment
 from elearning_mcp.service import ElearningService
 from elearning_mcp.errors import DownloadSizeMismatch, LoginRequired
@@ -26,7 +29,22 @@ class HostedRequest(Request):
     params: dict
 
 
+def tool_error(code, message):
+    payload = json.dumps({"error_code": code, "message": message}, ensure_ascii=False)
+    return CallToolResult(isError=True, content=[TextContent(type="text", text=payload)])
+
+
 DESCRIPTIONS = {
+    **reading_schemas.DESCRIPTIONS,
+    "get_settings": "读取当前账号的公开设置、课程范围和连接状态。不会返回密码或登录票据。",
+    "get_cursors": "查询当前账号已确认的简报游标。",
+    "set_cursors": "将已经处理的记录游标合并到当前账号，返回合并后的游标。",
+    "save_settings": "保存课程选择和来源设置。独立教务服务的登录身份由本机账号页管理。",
+    "delete_settings": "删除当前 eLearning 设置与会话。独立教务服务使用本机账号页退出。",
+    "save_file_sync_settings": "设置本机课件保存目录，返回公开设置。",
+    "test_connection": "测试 eLearning 连接并更新本机课程选项，返回可访问的课程清单。",
+    "drain_audit_events": "读取并清空等待宿主接收的操作审计记录。",
+    "fetch_source": "按简报时段读取来源记录和建议游标。处理成功后才可提交游标。",
     "open_account_settings": "在本机打开复旦账号管理页，用于登录、测试连接、切换或退出。仅在用户要求时打开。不要在对话中索要账号或密码。",
     "list_exams": "教务考试信息。本人考试和论文截止时间、地点、考核方式及提醒，按学校标注区分已结束和未结束。",
     "get_weekly_schedule": "本人默认学期全部周次的课表。星期一为 1，星期日为 7。核对 detail 中的周次、单双周、教师和教室。",
@@ -43,20 +61,30 @@ DESCRIPTIONS = {
     "download_file": "下载课程文件到 destination 指定的本地绝对路径，不覆盖已有文件。file_id 接受文件 ID 或该课程的 eLearning 文件网页链接；最大 512 MB。",
     "get_assignment": "读取课程作业的要求、截止时间、文件格式、允许提交次数及自己的当前提交状态和 attempt；未提交为 0。",
     "submit_assignment": "将 file_paths 中 1 至 20 个本地普通文件上传并正式提交作业，仅支持 online_upload。expected_attempt 必须等于 get_assignment 返回的当前次数；重交前取得用户授权。会影响真实作业，写请求不自动重试；结果未知先查询状态。",
-    "list_accounts": "查询已配置邮箱及其账号 ID；不返回密码。",
-    "list_sources": "查询已启用的邮件简报来源。",
-    "fetch_messages": "只读获取指定邮箱的邮件及建议游标；消费成功后才能提交游标，不自动标为已读。",
+    **academic_schemas.DESCRIPTIONS,
 }
 
-TOOL_TITLES = {'open_account_settings': '打开复旦账号管理', 'list_exams': '查询考试安排', 'get_weekly_schedule': '查询周课表',
+TOOL_TITLES = {**reading_schemas.TITLES, 'get_settings': '查看公开设置', 'get_cursors': '查看简报游标',
+               'set_cursors': '保存简报游标', 'fetch_source': '获取简报来源记录', 'save_settings': '保存设置',
+               'delete_settings': '删除设置', 'save_file_sync_settings': '设置课件保存目录',
+               'test_connection': '测试连接', 'drain_audit_events': '接收操作审计记录',
+               'open_account_settings': '打开复旦账号管理', 'list_exams': '查询考试安排', 'get_weekly_schedule': '查询周课表',
                'get_pnp_status': '核对 P/NP 记录', 'get_degree_progress': '查询培养方案完成情况',
                'get_academic_ranking': '查询专业绩点排名', 'get_transcript': '查询教务成绩单',
                'list_enrollments': '查询本学期课程和学分', 'fetch': '获取课程数据', 'list_courses': '查询课程',
                'list_files': '查询文件', 'read_file': '阅读课程文件', 'sync_files': '同步课件', 'download_file': '下载课程文件',
-               'get_assignment': '查看作业提交要求', 'submit_assignment': '上传并提交作业'}
+               'get_assignment': '查看作业提交要求', 'submit_assignment': '上传并提交作业', **academic_schemas.TITLES}
 
 
-def parameter_schema(name):
+def parameter_schema(name, tool=None):
+    if tool in {"list_assignments", "list_my_submissions", "list_discussions", "list_conversations"}:
+        identifier = {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"}
+        if name in {"assignment_id", "topic_id", "conversation_id"}:
+            return identifier
+        if name == "course_ids":
+            return {"type": "array", "items": identifier, "minItems": 1, "maxItems": 100, "uniqueItems": True}
+        if name == "query":
+            return {"type": "string", "minLength": 1, "maxLength": 200}
     if name == "view":
         return {"type": "string", "enum": ["grades", "todo"], "description": "整课查询，不传 since、until、resource_types、cursors"}
     if name == "item_type":
@@ -75,8 +103,10 @@ def parameter_schema(name):
         return {"type": ["array", "null"], "items": {"type": "string", "enum":
                 ["announcement", "assignment", "quiz", "grade", "course_grade", "file"]},
                 "minItems": 1, "maxItems": 6, "uniqueItems": True}
-    if name in {"offset", "limit", "lookback_days"}:
-        return {"type": "integer"}
+    if name == "offset":
+        return {"type": "integer", "minimum": 0}
+    if name == "limit":
+        return {"type": "integer", "minimum": 1, "maximum": 200 if tool == "list_files" else 50}
     if name in {"refresh_existing_content", "catalog"}:
         return {"type": "boolean"}
     if name == "layout":
@@ -88,7 +118,26 @@ def parameter_schema(name):
     )
 
 
-def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_connector=False, dsh_credentials=False, cli_env=None, academic=False, read_only=False, local_account=False):
+def service_input(name, spec):
+    required = []
+    if name != "open_account_settings":
+        parameters = inspect.signature(getattr(ElearningService, name)).parameters
+        required = [key for key, value in parameters.items()
+                    if key != "self" and value.default is inspect.Parameter.empty]
+    schema = {
+        "type": "object",
+        "properties": {key: parameter_schema(key, name) for key in spec["params"]},
+        "required": required,
+        "additionalProperties": False,
+    }
+    if name == "list_discussions":
+        schema.update({"if": {"required": ["topic_id"]},
+                       "then": {"required": ["course_ids"], "properties": {"course_ids": {"maxItems": 1}}}})
+    return schema
+
+
+def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_connector=False, dsh_credentials=False,
+                  cli_env=None, academic=False, read_only=False, local_account=False):
     if local_account and (cli_env or dsh_credentials or hosted_connector or legacy_dir or not academic):
         raise ValueError("--local-account 只能与独立教务服务一起使用")
     if academic and (hosted_connector or legacy_dir or not (dsh_credentials or cli_env or local_account)):
@@ -104,8 +153,12 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
     if not hosted_connector:
         data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     methods = json.loads(files("elearning_mcp").joinpath("methods.json").read_text(encoding="utf-8"))
+    if hosted_connector:
+        methods = {name: spec for name, spec in methods.items() if spec.get("hosted", True)}
     if dsh_credentials:
-        methods = {name: methods[name] for name in ('list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment')}
+        methods = {name: spec for name, spec in methods.items() if name in (
+            'list_courses', 'fetch', 'list_files', 'read_file', 'download_file', 'get_assignment', 'submit_assignment',
+            'list_assignments', 'list_my_submissions', 'list_discussions')}
         methods['list_courses']['params'] = ['catalog']
     store = None
     managed = academic and not dsh_credentials
@@ -122,11 +175,19 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
     if dsh_credentials:
         from elearning_mcp.dsh_credentials import DshCredentialStore
         store = DshCredentialStore.from_raw(data_dir, raw_credentials)
+    academic_tools = {}
     if academic:
         academic_session = academics.AcademicSession()
-        methods.update({key: {"params": [], "read_only": True} for key in academics.PAGES})
+        no_args = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+        academic_tools = {key: academic_schemas.INPUTS.get(key, no_args)
+                          for key in [*academics.PAGES, *academics.PUBLIC]}
+        methods.update({key: {"params": list(schema["properties"]), "read_only": True}
+                        for key, schema in academic_tools.items()})
     if read_only:
         methods = {name: spec for name, spec in methods.items() if spec["read_only"]}
+    inputs = {name: academic_tools.get(name) or service_input(name, spec) for name, spec in methods.items()}
+    outputs = output_schemas(methods, managed=managed, hosted=hosted_connector)
+    validators = {name: Draft202012Validator(schema) for name, schema in outputs.items()}
     # DSH owns its tool prefix separately. Consent must not change our MCP identity.
     emblem = files("fudan_mcp").joinpath("emblem.png").read_bytes()
     icon = Icon(src="data:image/png;base64," + b64encode(emblem).decode("ascii"),
@@ -138,22 +199,10 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
         return [
             Tool(
                 name=name,
-                title=TOOL_TITLES.get(name),
-                description=DESCRIPTIONS.get(name, f"eLearning: {name}"),
-                inputSchema={
-                    "type": "object",
-                    "properties": {
-                        key: parameter_schema(key) for key in spec["params"]
-                    },
-                    "required": [] if name in academics.PAGES or name == "open_account_settings" else [
-                        key
-                        for key, value in inspect.signature(
-                            getattr(ElearningService, name)
-                        ).parameters.items()
-                        if key != "self" and value.default is inspect.Parameter.empty
-                    ],
-                    "additionalProperties": False,
-                },
+                title=TOOL_TITLES[name],
+                description=DESCRIPTIONS[name],
+                inputSchema=inputs[name],
+                outputSchema=outputs[name],
                 annotations=ToolAnnotations(
                     readOnlyHint=spec["read_only"],
                     destructiveHint=spec.get('destructive', not spec['read_only']),
@@ -164,7 +213,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
 
     @server.call_tool(validate_input=not hosted_connector)
     async def call_tool(name, arguments):
-        if name not in methods:
+        if name not in methods or (read_only and not methods[name]["read_only"]):
             raise ValueError("Unknown tool")
         if not isinstance(arguments, dict) or set(arguments) - set(
             methods[name]["params"]
@@ -214,37 +263,43 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
         cancel = threading.Event()
 
         def invoke():
-            if name in academics.PAGES:
+            previous = store._stored_settings() if managed and name not in academic_tools else None
+            if name in academic_tools:
                 if resources is not None and {"kind": "user", "id": user_id} not in resources:
                     raise PermissionError("教务查询需要本人权限")
-                return {"value": academics.query(store, name, cancel, academic_session)}
-            service = ElearningService(
-                data_dir,
-                legacy_dir=legacy_dir,
-                cancel_event=cancel,
-                user_id=user_id,
-                authorized_resources=resources,
-                store=store,
-            )
-            previous = store._stored_settings() if managed else None
-            if managed and not previous.get("username") and name not in ("get_settings", "get_cursors"):
-                raise LoginRequired("尚未登录。")
-            value = getattr(service, name)(**arguments)
-            if managed and name not in ("save_settings", "delete_settings"):
+                value = academics.query(store, name, cancel, academic_session, **arguments)
+            else:
+                service = ElearningService(
+                    data_dir,
+                    legacy_dir=legacy_dir,
+                    cancel_event=cancel,
+                    user_id=user_id,
+                    authorized_resources=resources,
+                    store=store,
+                )
+                if managed and not previous.get("username") and name not in ("get_settings", "get_cursors"):
+                    raise LoginRequired("尚未登录。")
+                value = getattr(service, name)(**arguments)
+            if previous is not None and name not in ("save_settings", "delete_settings"):
                 store.check_current(previous)
             if academic and name in ("save_settings", "delete_settings"):
                 with academic_session.lock:
                     academic_session.clear()
-            return {"value": value}
+            # The low-level SDK passes explicit CallToolResult objects through.
+            # Validate here to avoid client errors containing private data.
+            result = {"value": value}
+            try:
+                text = json.dumps(result, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError):
+                text = None
+            if text is None or not validators[name].is_valid(result):
+                if methods[name]["read_only"]:
+                    return tool_error("invalid_result", "返回的数据与工具声明不一致，无法可靠读取。")
+                return tool_error("write_unknown", "无法核实写入回执，请先核对原记录，避免重复提交。")
+            return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent=result)
 
         try:
-            value = await anyio.to_thread.run_sync(invoke, abandon_on_cancel=True)
-            return CallToolResult(
-                content=[
-                    TextContent(type="text", text=json.dumps(value, ensure_ascii=False))
-                ],
-                structuredContent=value,
-            )
+            return await anyio.to_thread.run_sync(invoke, abandon_on_cancel=True)
         except Exception as error:
             cancel.set()
             if not dsh_credentials and cli_env is None and not managed:
@@ -252,6 +307,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
             # Only fixed categories cross the process boundary, never raw browser errors or SSO URLs.
             messages = {
                 'academic_layout': '教务返回的数据不完整或页面格式有变化，无法可靠读取。',
+                'academic_term': '无法核实所选学期，请检查学期名称或学校公布范围。',
                 'academic_timeout': '教务登录或页面加载超时，请在学校网站检查是否需要额外认证。',
                 'academic_unavailable': '无法打开教务页面，请检查网络、学校服务及 Chromium。',
                 'read_failed': '无法解析文件或识别图片，请打开原件查看。',
@@ -300,8 +356,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
                 message = "请打开复旦账号管理完成登录。"
             if isinstance(error, DownloadSizeMismatch):
                 message += f' 学校标注 {error.expected_size} 字节，实际接收 {error.actual_size} 字节。'
-            return CallToolResult(isError=True, content=[TextContent(type='text', text=json.dumps(
-                {'error_code': code, 'message': message}, ensure_ascii=False))])
+            return tool_error(code, message)
         except BaseException:
             cancel.set()
             raise
@@ -329,7 +384,9 @@ async def main():
         from .portal import run
         await run(CampusStore(args.data_dir.expanduser().resolve(), cli_env=args.cli_env))
         return
-    server = create_server(args.data_dir, args.legacy_dir, args.user_id, hosted_connector=args.hosted_connector, dsh_credentials=args.dsh_credentials, cli_env=args.cli_env, academic=args.academic, read_only=args.read_only, local_account=args.local_account)
+    server = create_server(args.data_dir, args.legacy_dir, args.user_id, hosted_connector=args.hosted_connector,
+                           dsh_credentials=args.dsh_credentials, cli_env=args.cli_env, academic=args.academic,
+                           read_only=args.read_only, local_account=args.local_account)
     with bundled_browser_environment():
         # Reuse the process streams. A second TextIOWrapper closes their buffers
         # before the frozen bootloader performs its final flush.

@@ -15,7 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .client import ensure_login
-from .courses import course_list, list_files, select_courses, module_files
+from .course_readings import Reading, check_selector
+from .courses import course_label, course_list, list_files, select_courses, module_files
 from .errors import LoginRequired, SyncCancelled, SyncError
 from .file_sync import sync_files as _sync_files
 from .source import ElearningSource
@@ -41,14 +42,19 @@ class ElearningService:
         scope = cfg.get('model_course_ids')
         if scope is not None and any(str(course) not in scope for course in courses):
             raise PermissionError('请求的课程不在 eLearning 允许访问的范围内。')
-        if self.authorized_resources is None:
-            return
-        allowed = {(ref['kind'], ref['id']) for ref in self.authorized_resources}
-        if ('user', self.user_id) in allowed:
-            return
-        account = account_id(cfg)
-        if any(('course', f'{account}:{course}') not in allowed for course in courses):
+        granted = self._host_courses(cfg)
+        if granted is not None and not set(courses).issubset(granted):
             raise PermissionError('actual courses are outside the approved resource scope')
+
+    def _host_courses(self, cfg):
+        if self.authorized_resources is None:
+            return None
+        allowed = {(ref['kind'], ref['id']) for ref in self.authorized_resources}
+        if self.user_id and ('user', self.user_id) in allowed:
+            return None
+        prefix = account_id(cfg) + ":"
+        return {cid[len(prefix):] for kind, cid in allowed if kind == "course" and cid.startswith(prefix)
+                and re.fullmatch(r"[1-9][0-9]{0,19}", cid[len(prefix):])}
 
     # ----- plumbing ----------------------------------------------------
     def _check_cancelled(self):
@@ -97,11 +103,24 @@ class ElearningService:
     # ----- discovery ---------------------------------------------------
     def list_courses(self, catalog=False):
         cfg = self._credentialed_settings()
-        rows = course_list(self._client(cfg))
+        host = self._host_courses(cfg)
+        granted = host
+        if granted is not None:
+            if cfg.get("model_course_ids") is not None:
+                granted = host.intersection(cfg["model_course_ids"])
+            if not granted:
+                raise PermissionError("当前没有已授权课程。")
+        client = self._client(cfg)
+        client.fixed_read = True
+        rows = course_list(client)
         self._check_cancelled()
-        if not catalog:
+        if self._host_courses(cfg) != host:
+            raise PermissionError("当前授权范围已变化，请重新查询。")
+        if granted is not None:
+            rows = [r for r in rows if str(r["id"]) in granted]
+        elif not catalog:
             rows = self._visible_courses(cfg, rows)
-        return [{"id": str(row["id"]), "name": row.get("name", str(row["id"]))} for row in rows]
+        return [{"id": str(row["id"]), "name": course_label(row)} for row in rows]
 
     @staticmethod
     def _visible_courses(cfg, courses):
@@ -114,7 +133,7 @@ class ElearningService:
         # Testing credentials does not validate or change the download destination.
         cfg = self.store.resolve_settings({**payload, "file_sync_root": ""})
         client = self._client(cfg)
-        options = [{"id": str(row["id"]), "name": row.get("name") if isinstance(row.get("name"), str) else ""}
+        options = [{"id": str(row["id"]), "name": course_label(row)}
                    for row in course_list(client)]
         self.store.save_course_options(cfg, options)
         return options
@@ -128,6 +147,81 @@ class ElearningService:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= maximum:
             raise ValueError(f"limit 必须为 1 至 {maximum} 的整数")
         return offset, limit
+
+    def _read_scope(self, course_ids=None, *, inbox=False):
+        """Resolve caller grants before opening a session or touching a course."""
+        if course_ids is not None:
+            if not isinstance(course_ids, list) or not course_ids or len(course_ids) > 100:
+                raise ValueError("请选择 1 到 100 个课程 ID。")
+            for cid in course_ids:
+                if cid is None:
+                    raise ValueError("课程 ID 不能为空。")
+                check_selector(cid)
+            if len(set(course_ids)) != len(course_ids):
+                raise ValueError("课程 ID 不能重复。")
+        cfg = self._credentialed_settings()
+        if cfg.get("enabled") is False:
+            raise PermissionError("请先启用当前账号。")
+        restricted = cfg.get("model_course_ids")
+        granted = self._host_courses(cfg)
+        if inbox:
+            if granted is not None or restricted is not None:
+                raise PermissionError("站内信需要本人账号范围的读取授权。")
+            return cfg, None
+        selected = course_ids
+        if selected is None:
+            selected = restricted if restricted is not None else (cfg.get("courses") or None)
+            if granted is not None:
+                selected = granted if selected is None else granted.intersection(selected)
+        if selected is not None:
+            if not selected:
+                raise PermissionError("当前没有已授权课程。")
+            self._authorize_courses(cfg, selected)
+        return cfg, selected
+
+    def _course_rows(self, operation, course_ids, selector, offset, limit):
+        window = self._page({"offset": offset, "limit": limit})
+        cfg, ids = self._read_scope(course_ids)
+        reader = Reading(self, cfg)
+        rows = []
+        for cid, name in reader.courses(ids):
+            try:
+                for row in operation(reader, cid, selector):
+                    rows.append({**row, "course_id": cid, "course_name": name})
+            except SyncError as error:
+                reader.issue(error)
+        if operation is Reading.assignments:
+            rows.sort(key=lambda r: (int(r["course_id"]), int(r["assignment_id"])))
+        elif operation is Reading.submissions:
+            rows.sort(key=lambda r: (int(r["course_id"]), int(r["assignment_id"]), -r["attempt"]))
+        return reader.result(rows, *window)
+
+    def list_assignments(self, course_ids=None, offset=0, limit=20, query=None):
+        if query is not None and (not isinstance(query, str) or not query.strip() or len(query) > 200):
+            raise ValueError("标题筛选请填写 1 到 200 个字符。")
+        return self._course_rows(Reading.assignments, course_ids, query.strip() if query else None, offset, limit)
+
+    def list_my_submissions(self, course_ids=None, assignment_id=None, offset=0, limit=20):
+        check_selector(assignment_id)
+        return self._course_rows(Reading.submissions, course_ids, assignment_id, offset, limit)
+
+    def list_discussions(self, course_ids=None, topic_id=None, offset=0, limit=20):
+        check_selector(topic_id)
+        if topic_id and (not isinstance(course_ids, list) or len(course_ids) != 1):
+            raise ValueError("查看讨论内容时请指定一门课程和一个主题。")
+        return self._course_rows(Reading.discussions, course_ids, topic_id, offset, limit)
+
+    def list_conversations(self, conversation_id=None, offset=0, limit=20):
+        window = self._page({"offset": offset, "limit": limit})
+        check_selector(conversation_id)
+        cfg, _ = self._read_scope(inbox=True)
+        reader = Reading(self, cfg)
+        rows = []
+        try:
+            rows.extend(reader.conversations(conversation_id))
+        except SyncError as error:
+            reader.issue(error)
+        return reader.result(rows, *window)
 
     @staticmethod
     def _extensions(params):
@@ -323,7 +417,7 @@ class ElearningService:
         page = rows[offset:offset + limit]
         return {"status": "partial" if errors else "completed", "total": len(rows),
                 "next_offset": offset + len(page) if offset + len(page) < len(rows) else None,
-                "files": [{**({"modules": raw["modules"]} if by_module else {}), "course_id": str(course["id"]), "course_name": course.get("name", ""),
+                "files": [{**({"modules": raw["modules"]} if by_module else {}), "course_id": str(course["id"]), "course_name": course_label(course),
                            "file_id": str(raw["id"]), "filename": raw.get("filename") or raw.get("display_name") or "",
                            "display_name": raw.get("display_name") or raw.get("filename") or "",
                            "size": raw.get("size"), "updated_at": raw.get("updated_at") or raw.get("modified_at"),

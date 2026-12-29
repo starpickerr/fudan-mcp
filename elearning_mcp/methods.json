@@ -11,6 +11,26 @@
     "read_only": true,
     "params": []
   },
+  "list_assignments": {
+    "read_only": true,
+    "hosted": false,
+    "params": ["course_ids", "query", "offset", "limit"]
+  },
+  "list_my_submissions": {
+    "read_only": true,
+    "hosted": false,
+    "params": ["course_ids", "assignment_id", "offset", "limit"]
+  },
+  "list_discussions": {
+    "read_only": true,
+    "hosted": false,
+    "params": ["course_ids", "topic_id", "offset", "limit"]
+  },
+  "list_conversations": {
+    "read_only": true,
+    "hosted": false,
+    "params": ["conversation_id", "offset", "limit"]
+  },
   "fetch": {
     "read_only": true,
     "params": [

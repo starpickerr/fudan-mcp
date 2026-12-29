@@ -3,4 +3,5 @@ python-dotenv>=1.0,<2
 PyYAML>=6.0,<7
 
 mcp==1.30.0
+jsonschema>=4.20.0
 pypdf==6.19.0
