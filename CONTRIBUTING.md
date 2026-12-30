@@ -31,6 +31,8 @@ Windows 将 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`。通过独立 
 
 ## 验证与发布
 
+[独立服务 CI](.github/workflows/standalone-mcp.yml) 在推送到 `main`、`develop` 或 `ci/**`、向两个长期分支提交拉取请求及手动运行时触发。macOS arm64 与 Windows x64 各自使用 Python 3.12 和 [锁定依赖](requirements.lock)，用合成数据检查教务、课程读取、文件传输、账号权限和 stdio 响应。需要 Chromium 的页面用例默认跳过。工作流不打包或发布。
+
 独立服务在 Apple 芯片的 Mac 和 Windows x64 上分开验证。交付时核对目标平台、候选摘要、安装入口、服务版本、关键权限与回退。合成验证不能代表真实登录。文件传输、作业提交及账号操作各自需要授权。
 
 按[仓库发布要求](AGENTS.md)核对分支、服务版本和对应归档。保留已发布版本、历史标签和原有回退材料。开发分支、测试包和 GitHub 合并记录均不代表已公开发布。
