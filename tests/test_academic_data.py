@@ -340,6 +340,29 @@ class TermSelection(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("FUDAN_TEST_UI") == "1", "requires installed Chromium")
 class PortalMarkup(unittest.TestCase):
+    def test_ranking_partial_table_returns_only_visible_groups(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, chromium_sandbox=True)
+            try:
+                page = browser.new_page()
+                page.set_content("""<div class="profile-stats">
+                  <div class="stat-item">平均绩点 3.80</div><div class="stat-item">总学分 30</div>
+                  <div class="stat-item">专业排名 2</div></div>
+                  <div class="data-section"><div class="section-header">共 0 人</div></div>
+                  <script>setTimeout(() => document.querySelector(".section-header").innerText = "共 3 人", 60)</script>
+                  <table class="data-table"><tr hidden><td>1</td><td></td><td></td><td>4.0</td></tr>
+                  <tr><td>2</td><td>excluded</td><td>excluded</td><td>3.8</td></tr></table>""")
+                page.set_default_timeout(500)
+                name = "get_academic_ranking"
+                result = checked(name, ac.extract(page, name))
+                self.assertFalse(result["distribution_complete"])
+                self.assertEqual(result["groups"], [{"rank": 2, "gpa": 3.8, "count": 1}])
+                self.assertNotIn("excluded", str(result))
+            finally:
+                browser.close()
+
     def test_portal_schedule_cell_with_multiple_teachers_and_exceptions(self):
         from playwright.sync_api import sync_playwright
 

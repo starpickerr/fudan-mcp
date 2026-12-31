@@ -22,7 +22,7 @@ PAGES = {
                             ".courseTable .td-content:not(:empty):visible, .courseTable .tr-empty:visible"),
     "get_pnp_status": ("/student/for-std/pnp-apply-list", ".subGradeTable tbody tr td:nth-child(9)"),
     "get_degree_progress": ("/student/for-std/program-completion-preview", ".std-plan-audit-result-table tr"),
-    "get_academic_ranking": ("/student/for-std/grade/my-gpa", ".data-table tbody tr"),
+    "get_academic_ranking": ("/student/for-std/grade/my-gpa", ".data-section .section-header"),
     "get_transcript": ("/student/for-std/grade/sheet", ".student-grade-table:visible tr:nth-child(2), .student-grade-table:visible tbody tr"),
     "list_enrollments": ("/student/for-std/course-table",
                          "table.table-two-bisection tr:nth-child(2):visible, table.table-two-bisection tbody tr:visible"),
@@ -42,29 +42,54 @@ def number(value, maximum=None):
 
 
 def ranking(stats, count, pairs):
-    """Require a complete distribution. Never return the individual ranking list."""
+    """Keep portal ranks distinct even when the displayed GPAs coincide."""
     match = re.fullmatch(r"共\s*(\d+)\s*人", count)
-    require(match and len(pairs) == int(match[1]) and 0 < len(pairs) <= 5000)
+    require(match and 0 < int(match[1]) <= 5000)
+    total = int(match[1])
+    require(len(pairs) <= total)
     gpa = number(stats.get("平均绩点"), 4)
     credits = number(stats.get("总学分"))
     rank = stats.get("专业排名", "")
-    require(rank.isdecimal())
-    groups = Counter()
+    require(rank.isdecimal() and 1 <= int(rank) <= total)
+    rank = int(rank)
+    counts = Counter()
     for pos, points in pairs:
-        require(pos.isdecimal() and 1 <= int(pos) <= len(pairs))
-        groups[int(pos), number(points, 4)] += 1
-    require((int(rank), gpa) in groups)
+        require(pos.isdecimal() and 1 <= int(pos) <= total)
+        counts[int(pos), number(points, 4)] += 1
+
+    groups = []
     nearby = []
-    higher = 0
-    for (pos, points), n in sorted(groups.items()):
-        require(pos == higher + 1)
-        if pos <= int(rank) + 10 and pos + n > int(rank) - 10:
-            nearby.append({"rank": pos, "gpa": float(points), "count": n})
-        higher += n
-    tied = groups[int(rank), gpa]
+    last = 0
+    previous = Decimal(4)
+    for (pos, points), n in sorted(counts.items()):
+        require(last < pos and pos + n - 1 <= total and points <= previous)
+        last = pos + n - 1
+        previous = points
+        if pos <= rank <= last:
+            require((pos, points) == (rank, gpa))
+        else:
+            require(points >= gpa if pos < rank else points <= gpa)
+        group = {"rank": pos, "gpa": float(points), "count": n}
+        groups.append(group)
+        if pos <= rank + 10 and last >= rank - 10:
+            nearby.append(group)
+
+    # Non-overlapping positions inside 1..total cover every position iff the counts sum to total.
+    complete = len(pairs) == total
+    tied = counts[rank, gpa] if complete else None
     return {"source": "我的绩点实时查询", "gpa": float(gpa), "credits": float(credits),
-            "rank": int(rank), "total": len(pairs), "tied_including_self": tied,
-            "last_tied_position": int(rank) + tied - 1, "nearby_groups": nearby}
+            "rank": rank, "total": total, "tied_including_self": tied,
+            "last_tied_position": rank + tied - 1 if tied else None, "nearby_groups": nearby,
+            "groups": groups, "distribution_complete": complete}
+
+
+def simulate_ranking(result, target_gpa):
+    """Compare against the current snapshot, without adding or removing any student."""
+    if not result["distribution_complete"]:
+        return None
+    higher = sum(g["count"] for g in result["groups"] if g["gpa"] > target_gpa)
+    equal = sum(g["count"] for g in result["groups"] if g["gpa"] == target_gpa)
+    return {"target_gpa": target_gpa, "rank": higher + 1, "higher_count": higher, "equal_count": equal}
 
 
 def transcript(summary, tables):
@@ -235,14 +260,22 @@ def extract(page, tool, requested=None):
             .filter(r => r.cells.length === 7).map(r => [0,1,2,4].map(i => r.cells[i].textContent.trim()))""")
         return degree_progress(groups)
     if tool == "get_academic_ranking":
+        from playwright.sync_api import TimeoutError
+
+        # The header is attached before the portal fills in the population.
+        population = re.compile(r"共\s*([1-9]\d*)\s*人")
+        header = page.locator(".data-section .section-header").filter(has_text=population)
+        match = population.search(header.inner_text())
+        require(match and int(match[1]) <= 5000)
         stats = dict(page.locator(".profile-stats .stat-item").evaluate_all(
             "items => items.map(i => i.innerText.trim().split(/\\s+/))"))
-        text = page.locator(".data-section .section-header").inner_text()
-        match = re.search(r"共\s*(\d+)\s*人", text)
-        require(match and 0 < int(match[1]) <= 5000)
-        page.wait_for_function("n => document.querySelectorAll('.data-table tbody tr').length === n",
-                               arg=int(match[1]))
-        pairs = page.locator(".data-table tbody tr").evaluate_all(
+        rows = page.locator(".data-table tbody tr:visible")
+        try:
+            rows.nth(int(match[1]) - 1).wait_for(state="attached")
+        except TimeoutError:
+            # A limited view can still supply anonymous groups. Never infer missing rows.
+            pass
+        pairs = rows.evaluate_all(
             "rows => rows.map(r => [r.cells[0].innerText.trim(),r.cells[3].innerText.trim()])")
         return ranking(stats, match[0], pairs)
     if tool == "get_transcript":
@@ -418,6 +451,11 @@ def query(store, tool, cancel=None, session=None, **params):
     _check_cancel(cancel)
     if tool in PUBLIC:
         return (academic_calendar if tool == "get_academic_calendar" else class_periods)(**params)
+    target = None
+    if tool == "get_academic_ranking" and "target_gpa" in params:
+        target = params.pop("target_gpa")
+        if type(target) not in (int, float) or not 0 <= target <= 4:
+            raise ValueError("模拟绩点应在 0 到 4 之间")
     resolve_term = params.pop("resolve_term", False) if tool == "list_exams" else False
     if type(resolve_term) is not bool:
         raise SyncError("请选择是否核对学期", code="academic_term")
@@ -458,6 +496,8 @@ def query(store, tool, cancel=None, session=None, **params):
                     if saved:
                         page.context.add_cookies(saved)
                     result = _read(page, login, tool, cancel, **params)
+                    if target is not None:
+                        result["simulation"] = simulate_ranking(result, target)
                     if resolve_term:
                         check_owner()
                         result = _resolve_exams(page, result, cancel)

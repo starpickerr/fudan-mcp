@@ -109,9 +109,15 @@ MCP 握手名固定为 `fudan-mcp`。旧工具前缀 `mcp__elearning__` 仅用�
 | get_weekly_schedule | 可选 `term`，省略时沿用默认学期。含星期、节次、周次地点和能核实的教学日期，周一为 1，周日为 7 |
 | list_exams | 默认只读考试页。显式传 `resolve_term=true` 可用本人选课核实缺失的学期，`partial=true` 时不得当作完整快照。`exams` 保留原始记录和 `identity_reason`。`events` 仅列有可靠标识及起止时间的考试，`deadlines` 仅列有可靠标识及明确截止时间的论文 |
 | get_transcript | 已公布的成绩、课程学分、绩点、学校汇总和有数字绩点的学分加权和 |
-| get_academic_ranking | 当前专业排名、同名次人数和附近名次的分组统计，不返回同学身份 |
+| get_academic_ranking | 默认返回本人专业绩点排名及全部可见匿名分段。可选传入 `target_gpa` 模拟名次 |
 | get_pnp_status | P/NP 选择页的状态，是否允许与是否选中分开显示 |
 | get_degree_progress | 培养方案模块审核结果，父子模块学分不能重复累加 |
+
+调用 `get_academic_ranking({})` 读取本人教务页面「我的绩点实时查询」。`source` 是页面名称，`total` 是页面公布的总人数，`groups` 按名次升序列出匿名分段。每组仅含校方名次 `rank`、显示绩点 `gpa` 和可见人数 `count`。显示绩点相同但校方名次不同的组分别保留。`nearby_groups` 仍按本人名次前后各 10 个位置筛选，包含与该范围相交的并列组。
+
+只有分段无重叠、连续覆盖第 1 名至第 `total` 个位置且与本人信息一致时，`distribution_complete` 才为 `true`。若页面仅显示部分行，该标志为 `false`，人数只计可见行，`tied_including_self` 和 `last_tied_position` 为 `null`。页面数据相互矛盾时返回错误。
+
+例如 `get_academic_ranking({"target_gpa": 3.90})` 另返回 `simulation`。目标绩点范围为 0 至 4。按当前全体的显示绩点比较，`higher_count` 为严格高于目标的人数，`equal_count` 为等于目标的人数，模拟并列名次 `rank = higher_count + 1`。计算保留当前样本，不替换本人成绩。分布不完整时 `simulation` 为 `null`。模拟结果仅供参考，无法推断校方未显示的精度或推免综合排名。
 
 学期可使用 `2026-2027-1` 这样的代码或学校页面完整学期名。公开校历和节次在本机查询。来源、适用范围和未能核实的情况见[教务数据说明](ACADEMICS.md)。个人教务查询只访问本人菜单。登录仅在复旦统一身份认证页进行。通过本机账号页登录后，教务会话随账号隔离保存。CLI 原凭证和 DSH 模式的教务 Cookie 仅在当前进程内复用。eLearning 继续使用原有会话管理。额外认证、超时或页面变化时返回错误，不能据此认定为没有考试或没有成绩。课程成绩以教务公布为准，eLearning 作业分数单独用 fetch 查询。
 
