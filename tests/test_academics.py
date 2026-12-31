@@ -26,9 +26,42 @@ class AcademicData(unittest.TestCase):
         self.assertEqual(result["tied_including_self"], 2)
         self.assertEqual(result["last_tied_position"], 3)
         self.assertEqual(len(result["nearby_groups"]), 3)
-        for bad in (rows[:3], rows[:3] + [("3", "3.77")], rows[:3] + [("4", "NaN")]):
+        self.assertTrue(result["distribution_complete"])
+        self.assertEqual(result["groups"], result["nearby_groups"])
+        self.assertEqual(ac.simulate_ranking(result, 3.81), {"target_gpa": 3.81, "rank": 2,
+                                                            "higher_count": 1, "equal_count": 3})
+        for bad in (rows[:3] + [("3", "3.77")], rows[:3] + [("4", "NaN")],
+                    rows[:3] + [("4", "3.90")], rows + [("5", "3.5")], [("2", "3.7")]):
             with self.assertRaises(SyncError):
                 ac.ranking(self.stats, "共 4 人", bad)
+
+    def test_full_distribution_and_displayed_gpa_simulation(self):
+        rows = [("1", "3.97"), ("2", "3.90"), ("2", "3.900")] + [("4", "3.81")] * 11 + [("15", "0")]
+        stats = {**self.stats, "专业排名": "4"}
+        result = ac.ranking(stats, "共 15 人", rows[::-1])
+        self.assertEqual(len(result["nearby_groups"]), 3)
+        self.assertEqual(result["groups"][-1], {"rank": 15, "gpa": 0, "count": 1})
+        self.assertEqual(sum(g["count"] for g in result["groups"]), 15)
+        self.assertEqual(ac.simulate_ranking(result, 3.90), {"target_gpa": 3.90, "rank": 2,
+                                                            "higher_count": 1, "equal_count": 2})
+        for target, rank in [(4, 1), (3.91, 2), (3.89, 4), (0, 15)]:
+            self.assertEqual(ac.simulate_ranking(result, target)["rank"], rank)
+
+    def test_partial_groups_never_imply_a_complete_rank(self):
+        for rows in ([], [("2", "3.81")], [("1", "4"), ("2", "3.81"), ("4", "3.6")]):
+            result = ac.ranking(self.stats, "共 4 人", rows)
+            self.assertFalse(result["distribution_complete"])
+            self.assertEqual(result["total"], 4)
+            self.assertIsNone(result["last_tied_position"])
+            self.assertIsNone(result["tied_including_self"])
+            self.assertIsNone(ac.simulate_ranking(result, 3.90))
+
+    def test_invalid_target_rejected_before_login(self):
+        store = Mock()
+        for target in (True, None, "3.90", -1, 4.01, float("nan")):
+            with self.assertRaises(ValueError):
+                ac.query(store, "get_academic_ranking", target_gpa=target)
+        self.assertEqual(store.mock_calls, [])
 
     def test_missing_points_not_zero_and_credits_not_rounded(self):
         header = "课程代码 课程序号 课程名称 学分 培养方案课程模块 成绩 绩点".split()

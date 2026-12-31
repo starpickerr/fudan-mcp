@@ -13,6 +13,8 @@ def _bounded(item, count):
 TERM = {**TEXT, "minLength": 1, "maxLength": 80,
         "description": "学期代码如 2026-2027-1、2026-2027-2，或教务页面显示的完整学期名。"}
 INPUTS = {
+    "get_academic_ranking": _inputs({"target_gpa": {**NUMBER, "minimum": 0, "maximum": 4,
+        "description": "可选模拟绩点，如 3.90。按当前分布中显示绩点严格更高的人数加一计算名次。"}}),
     "list_exams": _inputs({"resolve_term": {**BOOLEAN, "description":
         "设为 true 时，缺少学期的考试会在同一教务会话核对本人选课、时间和方式。默认只读考试页。"}}),
     "get_weekly_schedule": _inputs({"term": TERM}),
@@ -62,6 +64,7 @@ EXAM = obj({"course_and_type": TEXT, "time": TEXT, "location": TEXT, "instructio
 DETAILS = ("assessment_stage", "assessment_type")
 IDENTIFIED = {"source_id": TEXT, "title": TEXT, "location": TEXT, "timezone": TEXT, "status": TEXT,
               **dict.fromkeys(DETAILS, MAYBE)}
+RANK_GROUPS = _bounded(obj({"rank": INTEGER, "gpa": NUMBER, "count": INTEGER}), 5000)
 OUTPUTS = {
     "get_academic_calendar": obj({
         "source": TEXT, "source_urls": array(TEXT), "timezone": TEXT, "term": TEXT, "term_code": MAYBE,
@@ -95,9 +98,11 @@ OUTPUTS = {
     }),
     "get_academic_ranking": obj({
         "source": TEXT, "gpa": NUMBER, "credits": NUMBER, "rank": INTEGER, "total": INTEGER,
-        "tied_including_self": INTEGER, "last_tied_position": INTEGER,
-        "nearby_groups": array(obj({"rank": INTEGER, "gpa": NUMBER, "count": INTEGER})),
-    }),
+        "tied_including_self": nullable(INTEGER), "last_tied_position": nullable(INTEGER),
+        "nearby_groups": RANK_GROUPS, "groups": RANK_GROUPS, "distribution_complete": BOOLEAN,
+        "simulation": nullable(obj({"target_gpa": NUMBER, "rank": INTEGER,
+                                    "higher_count": INTEGER, "equal_count": INTEGER})),
+    }, optional=("simulation",)),
     "get_pnp_status": obj({"source": TEXT, "term": TEXT, "courses": array(obj({
         "code": TEXT, "name": TEXT, "credits": NUMBER, "eligibility_label": TEXT, "selected": BOOLEAN,
     }))}),

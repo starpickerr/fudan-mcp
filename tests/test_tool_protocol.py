@@ -151,7 +151,10 @@ def read(store, name, cancel, session, **params):
         return ac.transcript(summary, [(term, header, rows)])
     if name == "get_academic_ranking":
         stats = {"平均绩点": "3.5", "总学分": "2", "专业排名": "1"}
-        return ac.ranking(stats, "共 1 人", [("1", "3.5")])
+        result = ac.ranking(stats, "共 1 人", [("1", "3.5")])
+        with patch("playwright.sync_api.sync_playwright"), patch.object(ac, "_read", return_value=result), \
+             patch.object(ac, "_credentials", return_value={"username": "fixture", "password": "fixture"}):
+            return original(store, name, cancel, session, **params)
     if name == "get_degree_progress":
         return ac.degree_progress([["整体修读情况", "100", "2", "否"], ["选修", "", "", ""]])
     if name == "get_pnp_status":
@@ -169,6 +172,14 @@ with patch("fudan_mcp.academics.query", read):
                 "list_enrollments": {"term": term}, "get_weekly_schedule": {"term": term},
             }
             results = {name: await value(client, name, **inputs.get(name, {})) for name in sorted(ACADEMIC)}
+            ranking = results["get_academic_ranking"]
+            self.assertTrue(ranking["distribution_complete"])
+            self.assertEqual(ranking["groups"], ranking["nearby_groups"])
+            self.assertNotIn("simulation", ranking)
+            simulated = await value(client, "get_academic_ranking", target_gpa=3.90)
+            self.assertEqual(simulated["simulation"]["rank"], 1)
+            for bad in ({"student_id": "other"}, {"target_gpa": 4.01}, {"target_gpa": "3.90"}):
+                self.assertTrue((await client.call_tool("get_academic_ranking", bad)).isError)
             self.assertEqual(results["get_weekly_schedule"]["term"], term)
             self.assertIsNone(results["get_transcript"]["courses"][0]["points"])
             self.assertIsNone(results["get_degree_progress"]["groups"][1]["required"])
